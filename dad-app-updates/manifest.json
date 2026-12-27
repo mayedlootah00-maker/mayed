@@ -1,6 +1,0 @@
-{
-  "version": "2.1.0",
-  "sha256": "05e1e3d479bf074d2d0cb73fbfff69dd8cbded24c42c211dd7fef2dde1318f18",
-  "download_url": "",
-  "notes": "v2.1.0 initial release: portable non-admin Windows app with built-in Support Hub, Remote HTTPS Auto-Updater, Update Reminder, and Remote Trading Strategy Learnings feed."
-}
