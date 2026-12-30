@@ -56,6 +56,7 @@ class AppController extends ChangeNotifier {
   bool hubPublic = false;
   bool updating = false;
   bool _running = false;
+  Future<void> _accountChain = Future.value();
   Timer? _watchTimer;
   Timer? _updateTimer;
   Timer? _checkInFlushTimer;
@@ -112,6 +113,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     state.installId ??= _newInstallId();
+    state.holdings.removeWhere((holding) => holding.dcaAdds <= 0 && holding.lastBuyAt == null);
     if (state.resumeAfterUpdate) {
       final canResume = state.automationOn && setupReady;
       state.resumeAfterUpdate = false;
@@ -122,19 +124,28 @@ class AppController extends ChangeNotifier {
       }
     }
     await store.save(state);
+    var offline = false;
     if (hasKeys) {
-      final problem = await exchange.testKey(apiKey: state.apiKey!, secret: state.apiSecret!);
-      if (problem != null) {
-        state.keysTested = false;
-        if (state.automationOn) {
-          state.paused = true;
-          state.pauseReason = problem;
-          state.pauseSource = 'key-check';
+      try {
+        final problem = await exchange.testKey(apiKey: state.apiKey!, secret: state.apiSecret!);
+        if (problem != null) {
+          state.keysTested = false;
+          if (state.automationOn) {
+            state.paused = true;
+            state.pauseReason = problem;
+            state.pauseSource = 'key-check';
+          }
+          await store.save(state);
         }
-        await store.save(state);
+      } catch (_) {
+        offline = true;
       }
     }
     await refresh();
+    if (offline || error != null) {
+      status = 'offline, retrying';
+      watchStatus = status;
+    }
     await checkForUpdate();
     _watchTimer = Timer.periodic(const Duration(minutes: 5), (_) => runAutopilot());
     _updateTimer = Timer.periodic(const Duration(hours: 6), (_) => checkForUpdate());
@@ -149,8 +160,9 @@ class AppController extends ChangeNotifier {
     try {
       final marketOk = await _refreshMarket();
       if (!marketOk) {
-        error = 'Could not refresh public prices. Check the internet and try again.';
-        status = 'Waiting for public market prices';
+        error = 'offline, retrying';
+        status = 'offline, retrying';
+        watchStatus = status;
         _noteError(error!);
       } else {
         await loadChart(selectedSymbol, chartRange);
@@ -175,8 +187,9 @@ class AppController extends ChangeNotifier {
         }
       }
     } catch (e) {
-      error = 'Could not refresh public prices. Check the internet and try again.';
-      status = 'Waiting for public market prices';
+      error = 'offline, retrying';
+      status = 'offline, retrying';
+      watchStatus = status;
       _noteError(error!);
     }
     loading = false;
@@ -279,7 +292,12 @@ class AppController extends ChangeNotifier {
     final key = apiKey.trim();
     final secret = apiSecret.trim();
     if (key.isEmpty || secret.isEmpty) return 'Paste both the Binance API key and the secret.';
-    final problem = await exchange.testKey(apiKey: key, secret: secret);
+    String? problem;
+    try {
+      problem = await exchange.testKey(apiKey: key, secret: secret);
+    } catch (_) {
+      return 'offline, retrying';
+    }
     if (problem != null) {
       state.keysTested = false;
       await store.save(state);
@@ -425,9 +443,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> _sendCheckIn(String cleanType, String summary, DateTime now) async {
+    final outbound = state.shareBalancesWithDesk ? summary : scrubExactBalances(summary);
     final problem = await support.sendCheckIn(
       type: cleanType,
-      summary: summary,
+      summary: outbound,
       installId: state.installId ?? '',
       knownSecrets: [
         state.apiKey ?? '',
@@ -441,7 +460,7 @@ class AppController extends ChangeNotifier {
       balances: state.shareBalancesWithDesk ? _balanceSnapshot() : null,
     );
     if (problem != null) {
-      state.checkInPending.putIfAbsent(cleanType, () => <String>[]).add(summary);
+      state.checkInPending.putIfAbsent(cleanType, () => <String>[]).add(outbound);
       await store.save(state);
       return {'ok': false, 'sent': false, 'reason': problem};
     }
@@ -489,6 +508,13 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> pauseAll({String reason = 'Paused by you.', String source = 'user'}) async {
+    if (source == 'local-api' && state.paused && state.pauseSource.isNotEmpty && state.pauseSource != 'local-api') {
+      _log('pause', '', 'Local API pause left the existing pause in place.');
+      await store.save(state);
+      status = 'Autopilot paused';
+      notifyListeners();
+      return;
+    }
     state.paused = true;
     state.pauseReason = reason;
     state.pauseSource = source;
@@ -645,6 +671,9 @@ class AppController extends ChangeNotifier {
     if (update == null) return 'No update is ready.';
     final wasRunning = state.automationOn && !state.paused;
     updating = true;
+    while (_running) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
     state.resumeAfterUpdate = wasRunning;
     await pauseAll(reason: 'Paused for a verified app update.', source: 'update');
     try {
@@ -680,6 +709,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _loadDips() async {
+    final next = <String, DipSignal>{};
     final symbols = <String>{
       ...holdings.map((holding) => holding.symbol),
       ...picks.take(6).map((pick) => pick.coin.symbol),
@@ -688,11 +718,12 @@ class AppController extends ChangeNotifier {
       try {
         var candles = await market.candles(symbol, 'DIP');
         candles = closedFourHourCandles(candles, DateTime.now());
-        dips[symbol] = readDip(symbol, candles, prices[symbol] ?? 0);
+        next[symbol] = readDip(symbol, candles, prices[symbol] ?? 0);
       } catch (_) {
-        dips[symbol] = readDip(symbol, const [], prices[symbol] ?? 0);
+        next[symbol] = readDip(symbol, const [], prices[symbol] ?? 0);
       }
     }
+    dips = next;
   }
 
   void _previewWatch() {
@@ -720,7 +751,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> syncAccountForTest() => _syncAccount();
 
-  Future<void> _syncAccount() async {
+  Future<T> _withAccountLock<T>(Future<T> Function() action) {
+    final done = Completer<void>();
+    final previous = _accountChain;
+    _accountChain = done.future;
+    return previous.catchError((_) {}).then((_) => action()).whenComplete(done.complete);
+  }
+
+  Future<void> _syncAccount() {
+    return _withAccountLock(_syncAccountNow);
+  }
+
+  Future<void> _syncAccountNow() async {
     final balances = await exchange.balances(apiKey: state.apiKey!, secret: state.apiSecret!);
     state.usdtFree = balances['USDT'] ?? 0;
     final next = <Holding>[];
@@ -734,7 +776,11 @@ class AppController extends ChangeNotifier {
     state.holdings = next;
   }
 
-  Future<void> _buy(StrategyAction action) async {
+  Future<void> _buy(StrategyAction action) {
+    return _withAccountLock(() => _buyNow(action));
+  }
+
+  Future<void> _buyNow(StrategyAction action) async {
     if (state.paused || updating) return;
     final order = await exchange.marketBuy(
       apiKey: state.apiKey!,
@@ -770,7 +816,11 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _sell(StrategyAction action) async {
+  Future<void> _sell(StrategyAction action) {
+    return _withAccountLock(() => _sellNow(action));
+  }
+
+  Future<void> _sellNow(StrategyAction action) async {
     if (state.paused || updating) return;
     final order = await exchange.marketSell(
       apiKey: state.apiKey!,

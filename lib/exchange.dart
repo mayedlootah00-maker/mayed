@@ -16,6 +16,11 @@ class BinanceHttpException implements Exception {
   String toString() => message;
 }
 
+class BinanceUnreachable implements Exception {
+  @override
+  String toString() => 'Binance could not be reached.';
+}
+
 class OrderOutcomeUnknown implements Exception {
   final String clientOrderId;
   final String symbol;
@@ -76,8 +81,13 @@ class ExchangeClient implements SpotExchange {
         return 'Turn on Enable Spot & Margin Trading for this key. Leave withdrawals OFF.';
       }
       return null;
+    } on BinanceHttpException catch (error) {
+      if (error.statusCode >= 400 && error.statusCode < 500 && error.statusCode != 418 && error.statusCode != 429) {
+        return 'Binance rejected this key. Check the key, the secret, and the key permissions.';
+      }
+      throw BinanceUnreachable();
     } catch (_) {
-      return 'Could not confirm this Binance key\'s permissions. The key was not accepted. Check the key, the secret, and that Binance is reachable.';
+      throw BinanceUnreachable();
     }
   }
 
@@ -181,13 +191,11 @@ class ExchangeClient implements SpotExchange {
   }) async {
     try {
       return await _signedPostOnce('/api/v3/order', apiKey, secret, query);
-    } on TimeoutException {
-      return _resolveUnknown(apiKey, secret, symbol, clientId);
     } on BinanceHttpException catch (error) {
-      if (error.statusCode >= 500) {
-        return _resolveUnknown(apiKey, secret, symbol, clientId);
-      }
-      rethrow;
+      if (error.statusCode >= 400 && error.statusCode < 500) rethrow;
+      return _resolveUnknown(apiKey, secret, symbol, clientId);
+    } catch (_) {
+      return _resolveUnknown(apiKey, secret, symbol, clientId);
     }
   }
 
@@ -264,7 +272,8 @@ class ExchangeClient implements SpotExchange {
         lastError = e;
       }
     }
-    throw Exception(lastError ?? 'Binance request failed.');
+    if (lastError is BinanceHttpException) throw lastError;
+    throw lastError ?? Exception('Binance request failed.');
   }
 
   Future<Map<String, dynamic>> _signedPostOnce(

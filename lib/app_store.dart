@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -227,6 +228,9 @@ class FileStore implements AppStore {
   final Directory directory;
   FileStore(this.directory);
 
+  Future<void> _saveChain = Future.value();
+  int _tempSeq = 0;
+
   static Future<FileStore> open() async {
     final dir = await resolveDataDirectory();
     await dir.create(recursive: true);
@@ -271,7 +275,14 @@ class FileStore implements AppStore {
   }
 
   @override
-  Future<void> save(SavedState state) async {
+  Future<void> save(SavedState state) {
+    final done = Completer<void>();
+    final previous = _saveChain;
+    _saveChain = done.future;
+    return previous.catchError((_) {}).then((_) => _saveNow(state)).whenComplete(done.complete);
+  }
+
+  Future<void> _saveNow(SavedState state) async {
     await directory.create(recursive: true);
     if (await _vault.exists()) {
       final key = await _masterKey(createIfMissing: false);
@@ -289,7 +300,8 @@ class FileStore implements AppStore {
       nonce: nonce,
     );
     final packed = <int>[...box.nonce, ...box.mac.bytes, ...box.cipherText];
-    final tmp = File('${_vault.path}.tmp');
+    _tempSeq += 1;
+    final tmp = File('${_vault.path}.${DateTime.now().microsecondsSinceEpoch}.$_tempSeq.tmp');
     await tmp.writeAsString(base64Encode(packed), flush: true);
     if (await _vault.exists()) {
       if (await _vaultBak.exists()) await _vaultBak.delete();

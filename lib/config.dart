@@ -3,7 +3,7 @@
 const supportWebhookUrl = 'SUPPORT_WEBHOOK_URL';
 const supportRepliesUrl = 'SUPPORT_REPLIES_URL';
 
-const appVersion = '2.0.0';
+const appVersion = '2.0.1';
 const githubOwner = 'mayedlootah00-maker';
 const githubRepo = 'mayed';
 const releaseTagPrefix = 'beta-two-';

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:beta_two/app_store.dart';
 import 'package:beta_two/controller.dart';
@@ -10,6 +11,8 @@ import 'package:beta_two/news.dart';
 import 'package:beta_two/pin_crypto.dart';
 import 'package:beta_two/spot.dart';
 import 'package:beta_two/strategy.dart';
+import 'package:beta_two/support.dart';
+import 'package:beta_two/updater.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -206,6 +209,216 @@ void main() {
       throwsException,
     );
   });
+
+  test('a non-4xx order error is looked up by client order id', () async {
+    var posts = 0;
+    var lookups = 0;
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/v3/exchangeInfo') {
+        return http.Response(
+          jsonEncode({
+            'symbols': [
+              {
+                'filters': [
+                  {'filterType': 'LOT_SIZE', 'stepSize': '0.00001000', 'minQty': '0.00001000'},
+                  {'filterType': 'NOTIONAL', 'minNotional': '10'},
+                ],
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (request.method == 'POST' && request.url.path == '/api/v3/order') {
+        posts += 1;
+        throw const SocketException('connection reset');
+      }
+      if (request.method == 'GET' && request.url.path == '/api/v3/order') {
+        lookups += 1;
+        expect(request.url.queryParameters['origClientOrderId'], isNotEmpty);
+        return http.Response(jsonEncode({'executedQty': '0.1', 'cummulativeQuoteQty': '20', 'status': 'FILLED'}), 200);
+      }
+      return http.Response('{}', 404);
+    });
+    final order = await ExchangeClient(httpClient: client).marketBuy(
+      apiKey: 'k',
+      secret: 's',
+      symbol: 'BTCUSDT',
+      quoteUsd: 20,
+    );
+    expect(posts, 1);
+    expect(lookups, 1);
+    expect(order['status'], 'FILLED');
+  });
+
+  test('local API pause does not replace an existing pause cause', () async {
+    final store = MemoryStore(SavedState(
+      automationOn: true,
+      paused: true,
+      pauseSource: 'max-loss',
+      pauseReason: 'Max-loss floor reached.',
+    ));
+    final controller = AppController(store: store, exchange: _BalanceExchange({'USDT': 80}), market: _FixedMarket());
+    controller.state = await store.load();
+    await controller.pauseAll(reason: 'Paused from the local assistant API.', source: 'local-api');
+    expect(controller.state.pauseSource, 'max-loss');
+    expect(controller.state.pauseReason, 'Max-loss floor reached.');
+    final blocked = await controller.resumeFromApi();
+    expect(blocked, contains('PIN'));
+    expect(controller.state.paused, isTrue);
+  });
+
+  test('dip map is rebuilt instead of keeping stale symbols', () async {
+    final controller = AppController(
+      store: MemoryStore(),
+      exchange: _BalanceExchange({'USDT': 100}),
+      market: _FixedMarket(),
+      newsFeed: _QuietNews(),
+    );
+    controller.dips['DOGEUSDT'] = readDip('DOGEUSDT', const [], 0);
+    await controller.refresh();
+    expect(controller.dips.containsKey('BTCUSDT'), isTrue);
+    expect(controller.dips.containsKey('DOGEUSDT'), isFalse);
+  });
+
+  test('startup drops holdings the app did not buy', () async {
+    final salt = PinCrypto.randomSalt();
+    final store = MemoryStore(SavedState(
+      acceptedRisk: true,
+      keysTested: true,
+      apiKey: 'k',
+      apiSecret: 's',
+      pinSalt: base64Encode(salt),
+      pinHash: PinCrypto.hashPin('2468', salt),
+      capUsd: 80,
+      holdings: [
+        const Holding(symbol: 'BTCUSDT', qty: 1, costUsd: 100),
+        Holding(symbol: 'ETHUSDT', qty: 0.2, costUsd: 40, dcaAdds: 1, lastBuyAt: DateTime.utc(2026, 12, 1), lastBuyPrice: 200),
+      ],
+    ));
+    final controller = AppController(
+      store: store,
+      exchange: _BalanceExchange({'USDT': 80, 'BTC': 1, 'ETH': 0.2}),
+      market: _FixedMarket(),
+      newsFeed: _QuietNews(),
+    );
+    await controller.boot();
+    controller.disposeTimers();
+    expect(controller.state.holdings.map((holding) => holding.symbol), ['ETHUSDT']);
+  });
+
+  test('cached ATH is not used when a fresh ATH is missing', () async {
+    final dir = await Directory.systemTemp.createTemp('beta-two-ath');
+    addTearDown(() => dir.delete(recursive: true));
+    final cache = File('${dir.path}/ath-cache.json');
+    await cache.writeAsString(jsonEncode({'BTCUSDT': 200}));
+    final market = MarketData(
+      athCacheFile: cache,
+      httpClient: MockClient((request) async => http.Response('[]', 500)),
+    );
+    final ath = await market.athPrices({
+      'bitcoin': {'ath': 0},
+    });
+    expect(ath, isEmpty);
+  });
+
+  test('queued check-in is scrubbed again when balance sharing is off', () async {
+    final support = _CaptureSupport();
+    final store = MemoryStore(SavedState(
+      checkInEnabled: true,
+      shareBalancesWithDesk: true,
+      checkInLastSent: {'status': DateTime.now().toUtc().toIso8601String()},
+      checkInPending: {
+        'status': ['Portfolio is 1240 USDT'],
+      },
+    ));
+    final controller = AppController(store: store, support: support, market: _FixedMarket());
+    controller.state = await store.load();
+    controller.state.shareBalancesWithDesk = false;
+    controller.state.checkInLastSent['status'] = DateTime.now().subtract(const Duration(minutes: 6)).toIso8601String();
+    await controller.flushCheckIns();
+    expect(support.lastSummary, isNotNull);
+    expect(support.lastSummary, isNot(contains('1240')));
+  });
+
+  test('balance sync waits until order recording finishes', () async {
+    final exchange = _RaceExchange();
+    final controller = _readyController(exchange: exchange, market: _FixedMarket());
+    final run = controller.runAutopilot();
+    await exchange.buyStarted.future;
+    final sync = controller.syncAccountForTest();
+    exchange.releaseBuy.complete();
+    await run;
+    await sync;
+    expect(controller.state.holdings, isNotEmpty);
+    expect(controller.state.holdings.single.qty, 0.1);
+  });
+
+  test('concurrent vault saves keep the last state readable', () async {
+    final dir = await Directory.systemTemp.createTemp('beta-two-save');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = FileStore(dir);
+    await Future.wait([
+      for (var i = 1; i <= 8; i++) store.save(SavedState(capUsd: i.toDouble(), acceptedRisk: true)),
+    ]);
+    final loaded = await store.load();
+    expect(loaded.capUsd, 8);
+    expect(loaded.acceptedRisk, isTrue);
+  });
+
+  test('update waits for the current autopilot run to finish', () async {
+    final exchange = _SlowExchange();
+    final updater = _HoldUpdater();
+    final controller = _readyController(exchange: exchange, market: _FixedMarket());
+    final running = AppController(
+      store: controller.store,
+      exchange: exchange,
+      market: _FixedMarket(),
+      newsFeed: _QuietNews(),
+      updater: updater,
+    );
+    running.state = controller.state;
+    running.update = const UpdateInfo(
+      version: '2.0.2',
+      tag: 'beta-two-2.0.2',
+      exeUrl: 'https://example.com/BetaTwo.exe',
+      shaUrl: 'https://example.com/SHA256SUMS.txt',
+      notes: '',
+    );
+    final run = running.runAutopilot();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final update = running.installUpdate();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(updater.replaced, isFalse);
+    await run;
+    await update;
+    expect(updater.replaced, isTrue);
+    expect(exchange.buys, 1);
+  });
+
+  test('offline startup keeps setup and says offline retrying', () async {
+    final salt = PinCrypto.randomSalt();
+    final store = MemoryStore(SavedState(
+      acceptedRisk: true,
+      keysTested: true,
+      apiKey: 'k',
+      apiSecret: 's',
+      pinSalt: base64Encode(salt),
+      pinHash: PinCrypto.hashPin('2468', salt),
+      capUsd: 80,
+    ));
+    final controller = AppController(
+      store: store,
+      exchange: _OfflineExchange(),
+      market: _OfflineMarket(),
+      newsFeed: _QuietNews(),
+    );
+    await controller.boot();
+    controller.disposeTimers();
+    expect(controller.setupReady, isTrue);
+    expect(controller.state.keysTested, isTrue);
+    expect(controller.status, 'offline, retrying');
+  });
 }
 
 AppController _readyController({required SpotExchange exchange, required MarketData market}) {
@@ -327,6 +540,94 @@ class _SlowExchange implements SpotExchange {
     double price = 0,
   }) async =>
       {'executedQty': quantity.toString(), 'cummulativeQuoteQty': '10'};
+}
+
+class _SwitchMarket extends _FixedMarket {
+  String symbol = 'BTCUSDT';
+
+  @override
+  Future<Map<String, double>> prices() async => {symbol: 88};
+
+  @override
+  Future<Map<String, Map<String, double>>> fundamentals() async => {
+        symbol == 'BTCUSDT' ? 'bitcoin' : 'ethereum': {
+          'marketCap': 900000000000,
+          'volume': 20000000000,
+          'change7d': -4,
+          'change30d': -8,
+          'ath': 200,
+        },
+      };
+}
+
+class _OfflineMarket extends MarketData {
+  @override
+  Future<Map<String, double>> prices() async => throw Exception('offline');
+}
+
+class _CaptureSupport extends SupportClient {
+  String? lastSummary;
+
+  @override
+  Future<String?> sendCheckIn({
+    required String type,
+    required String summary,
+    required String installId,
+    required Iterable<String> knownSecrets,
+    Map<String, double>? balances,
+  }) async {
+    lastSummary = summary;
+    return null;
+  }
+}
+
+class _HoldUpdater extends AppUpdater {
+  bool replaced = false;
+
+  @override
+  Future<File> downloadAndVerify(UpdateInfo info, Directory workDir) async {
+    return File('${workDir.path}/BetaTwo-update.exe');
+  }
+
+  @override
+  Future<void> replaceAndRestart(File downloaded) async {
+    replaced = true;
+  }
+}
+
+class _OfflineExchange extends _BalanceExchange {
+  _OfflineExchange() : super({'USDT': 80});
+
+  @override
+  Future<String?> testKey({required String apiKey, required String secret}) async {
+    throw Exception('offline');
+  }
+}
+
+class _RaceExchange extends _SlowExchange {
+  final buyStarted = Completer<void>();
+  final releaseBuy = Completer<void>();
+
+  @override
+  Future<Map<String, double>> balances({required String apiKey, required String secret}) async {
+    return {'USDT': 90, 'BTC': stateQty};
+  }
+
+  double stateQty = 0;
+
+  @override
+  Future<Map<String, dynamic>> marketBuy({
+    required String apiKey,
+    required String secret,
+    required String symbol,
+    required double quoteUsd,
+  }) async {
+    buys += 1;
+    buyStarted.complete();
+    await releaseBuy.future;
+    stateQty = 0.1;
+    return {'executedQty': '0.1', 'cummulativeQuoteQty': quoteUsd.toString()};
+  }
 }
 
 class _BalanceExchange implements SpotExchange {
