@@ -542,24 +542,6 @@ class _SlowExchange implements SpotExchange {
       {'executedQty': quantity.toString(), 'cummulativeQuoteQty': '10'};
 }
 
-class _SwitchMarket extends _FixedMarket {
-  String symbol = 'BTCUSDT';
-
-  @override
-  Future<Map<String, double>> prices() async => {symbol: 88};
-
-  @override
-  Future<Map<String, Map<String, double>>> fundamentals() async => {
-        symbol == 'BTCUSDT' ? 'bitcoin' : 'ethereum': {
-          'marketCap': 900000000000,
-          'volume': 20000000000,
-          'change7d': -4,
-          'change30d': -8,
-          'ath': 200,
-        },
-      };
-}
-
 class _OfflineMarket extends MarketData {
   @override
   Future<Map<String, double>> prices() async => throw Exception('offline');
