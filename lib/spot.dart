@@ -1,6 +1,9 @@
+import 'exchange.dart';
+
 abstract class SpotExchange {
   Future<String?> testKey({required String apiKey, required String secret});
   Future<Map<String, double>> balances({required String apiKey, required String secret});
+  Future<SymbolRules> rulesFor(String symbol);
   Future<Map<String, dynamic>> marketBuy({
     required String apiKey,
     required String secret,
@@ -12,5 +15,6 @@ abstract class SpotExchange {
     required String secret,
     required String symbol,
     required double quantity,
+    double price = 0,
   });
 }

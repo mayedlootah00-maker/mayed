@@ -43,7 +43,7 @@ class AppUpdater {
       final tag = row['tag_name']?.toString() ?? '';
       if (!tag.startsWith(releaseTagPrefix)) continue;
       final version = tag.substring(releaseTagPrefix.length).replaceFirst(RegExp(r'^v'), '');
-      if (!_newer(version, appVersion)) continue;
+      if (!isNewerVersion(version, appVersion)) continue;
       final assets = row['assets'] as List<dynamic>? ?? const [];
       String? exeUrl;
       String? shaUrl;
@@ -55,7 +55,7 @@ class AppUpdater {
         if (name == 'BetaTwo.exe.sha256' || name == 'SHA256SUMS.txt') shaUrl = url;
       }
       if (exeUrl == null || shaUrl == null) continue;
-      if (best == null || _newer(version, best.version)) {
+      if (best == null || isNewerVersion(version, best.version)) {
         best = UpdateInfo(
           version: version,
           tag: tag,
@@ -79,7 +79,7 @@ class AppUpdater {
     if (exeRes.statusCode != 200 || shaRes.statusCode != 200) {
       throw Exception('Could not download the update.');
     }
-    final expected = _expectedHash(shaRes.body);
+    final expected = _expectedHash(shaRes.body, 'BetaTwo.exe');
     final actual = sha256.convert(exeRes.bodyBytes).toString();
     if (expected.isEmpty || expected != actual) {
       throw Exception('The update file did not match its SHA-256 checksum. Nothing was installed.');
@@ -96,32 +96,67 @@ class AppUpdater {
     }
     final script = File('${downloaded.parent.path}${Platform.pathSeparator}apply-update.cmd');
     final runtime = File(target).parent.path;
+    final localRuntime = Platform.environment['LOCALAPPDATA'] ?? '';
     await script.writeAsString('''
 @echo off
-timeout /t 2 /nobreak >nul
-copy /y "${downloaded.path}" "$target" >nul
+setlocal
+set "PID=$pid"
+:wait
+tasklist /FI "PID eq %PID%" | find "%PID%" >nul
+if not errorlevel 1 (
+  timeout /t 1 /nobreak >nul
+  goto wait
+)
+copy /y "${downloaded.path}" "$target"
+if errorlevel 1 (
+  start "" "$target"
+  exit /b 1
+)
 if exist "$runtime\\BetaTwo-runtime" rmdir /s /q "$runtime\\BetaTwo-runtime"
+if exist "$localRuntime\\BetaTwo\\runtime" rmdir /s /q "$localRuntime\\BetaTwo\\runtime"
 start "" "$target"
 ''');
     await Process.start('cmd.exe', ['/c', script.path], mode: ProcessStartMode.detached);
+    exit(0);
   }
 
-  String _expectedHash(String body) {
+  String _expectedHash(String body, String fileName) {
+    for (final line in body.split(RegExp(r'\r?\n'))) {
+      if (!line.contains(fileName)) continue;
+      final match = RegExp(r'\b[a-fA-F0-9]{64}\b').firstMatch(line);
+      if (match != null) return match.group(0)!.toLowerCase();
+    }
     final match = RegExp(r'\b[a-fA-F0-9]{64}\b').firstMatch(body);
     return match?.group(0)?.toLowerCase() ?? '';
   }
+}
 
-  bool _newer(String candidate, String current) {
-    List<int> parts(String value) =>
-        value.split(RegExp(r'[^0-9]+')).where((part) => part.isNotEmpty).map(int.parse).toList();
-    final a = parts(candidate);
-    final b = parts(current);
-    final n = a.length > b.length ? a.length : b.length;
-    for (var i = 0; i < n; i++) {
-      final left = i < a.length ? a[i] : 0;
-      final right = i < b.length ? b[i] : 0;
-      if (left != right) return left > right;
-    }
-    return false;
-  }
+class ParsedVersion {
+  final int major;
+  final int minor;
+  final int patch;
+  final bool beta;
+  const ParsedVersion(this.major, this.minor, this.patch, this.beta);
+}
+
+ParsedVersion parseAppVersion(String value) {
+  final beta = value.toLowerCase().contains('beta');
+  final nums = RegExp(r'\d+').allMatches(value).map((match) => int.parse(match.group(0)!)).toList();
+  return ParsedVersion(
+    nums.isNotEmpty ? nums[0] : 0,
+    nums.length > 1 ? nums[1] : 0,
+    nums.length > 2 ? nums[2] : 0,
+    beta,
+  );
+}
+
+/// Compare major.minor.patch first. When those match, a final release is newer than a beta.
+bool isNewerVersion(String candidate, String current) {
+  final a = parseAppVersion(candidate);
+  final b = parseAppVersion(current);
+  if (a.major != b.major) return a.major > b.major;
+  if (a.minor != b.minor) return a.minor > b.minor;
+  if (a.patch != b.patch) return a.patch > b.patch;
+  if (a.beta != b.beta) return !a.beta && b.beta;
+  return false;
 }

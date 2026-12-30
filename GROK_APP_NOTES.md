@@ -47,7 +47,7 @@ Signed spot calls, using the friend's key only:
 2. `GET /api/v3/account` — read spot balances
 3. `POST /api/v3/order` — `MARKET` buy or sell only
 
-Signed calls try `https://api.binance.com`, then `api1` through `api4`. The app rejects withdrawals, futures, and margin.
+Signed reads may try `https://api.binance.com`, then `api1` through `api4`. A signed order is sent to one host only and is never retried on another host. Each order has a unique client order id. If the order times out or Binance returns a server error, the app asks Binance for that client order id. If the result is still unknown, autopilot pauses. The app rejects a key unless the permissions check succeeds, and it rejects withdrawals, futures, margin, options, and transfers.
 
 ### 1.4 Common errors and fixes
 
@@ -65,7 +65,7 @@ Signed calls try `https://api.binance.com`, then `api1` through `api4`. The app 
 2. Never convert everything at once.
 3. Watch only top liquid coins, about the top 20. Tiny coins are never used.
 4. Watch downtrends. A buy step is allowed only when a picked coin has been falling and the drop shows bottoming signs: the price is well below its recent range or average, selling has slowed, and the price is turning up from the low.
-5. Buy in stages near the bottom. At most 3 buy steps per coin. Each step is about 10% of the cap, and at least 10 USDT.
+5. Buy in stages near the bottom. At most 3 buy steps per coin. Each step is about 10% of the cap, and at least 10 USDT. The cap must be at least 50 USDT. A later step on the same coin waits at least 24 hours and needs a price at least 3% lower than the last buy.
 6. Keep reserve cash. About 25% of the cap stays in USDT for deeper dips.
 7. Respect the USDT cap. Total spend never exceeds the cap the friend set.
 8. Respect the per-coin limit. One coin may use about 40% of the cap.
@@ -80,7 +80,7 @@ Signed calls try `https://api.binance.com`, then `api1` through `api4`. The app 
 3. At the all-time high, autopilot follows the friend's setting:
    - **Sell all at the all-time high** ON: sell the whole position.
    - That switch OFF: sell 80% and keep the rest.
-4. The dashboard shows each held coin's all-time high and how far the price is from it.
+4. The dashboard shows each held coin's all-time high and how far the price is from it. If the all-time high cannot be verified, the screen says ATH unavailable and the app does not sell.
 5. A max-loss floor, default 20% below cost, pauses autopilot and alerts the friend. Do not resume a max-loss pause unless he asks.
 6. Nothing withdraws funds.
 7. You do not place sells. Autopilot places them only when the all-time-high rule matches.
@@ -100,7 +100,7 @@ Signed calls try `https://api.binance.com`, then `api1` through `api4`. The app 
    - `POST /checkin` — send a short check-in to Mayed's desk
    - `GET /checkin/replies` — read desk replies for this install
    - `POST /pause` — pause autopilot immediately
-   - `POST /resume` — resume only if autopilot was already allowed in the app, and only after the friend asks
+   - `POST /resume` — resume only a pause created by this local API, and only if autopilot was already allowed in the app. It cannot clear a max-loss pause or a pause the friend made in the app.
 5. There is no order endpoint, no cap-change endpoint, no key or PIN endpoint, and no withdraw endpoint.
 6. `GET /status` and `GET /holdings` can show exact balances on this PC. You may use them to explain the screen to the friend. Do not copy exact balances into a check-in, support message, or any other outbound text unless he opted in to share balances.
 
@@ -117,7 +117,7 @@ Read `PORT` from `beta-two-api.json` and `TOKEN` from `beta-two-api.token`.
 1. **PAUSE / STOP ALL** is the red button at the top of the app. One tap stops trading.
 2. `POST /pause` does the same. Pause may always happen immediately, including before a desk reply.
 3. Resume in the app needs the friend's PIN. Ask him to enter it himself. Do not ask him to tell you the PIN.
-4. `POST /resume` works only if autopilot was already allowed. Use it only after he asks, and only after the check-in wait in section 6, unless the action is Pause.
+4. `POST /resume` works only if autopilot was already allowed, and only for a pause created by the local API. A max-loss pause or a pause made in the app needs the friend to resume in the app with his PIN. Use resume only after he asks, and only after the check-in wait in section 6, unless the action is Pause.
 
 ### 4.3 Panic stop
 

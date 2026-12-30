@@ -3,10 +3,11 @@
 const supportWebhookUrl = 'SUPPORT_WEBHOOK_URL';
 const supportRepliesUrl = 'SUPPORT_REPLIES_URL';
 
-const appVersion = '1.0.0';
+const appVersion = '2.0.0';
 const githubOwner = 'mayedlootah00-maker';
 const githubRepo = 'mayed';
 const releaseTagPrefix = 'beta-two-';
+const minCapUsd = 50.0;
 
 bool isConfiguredUrl(String value) {
   final text = value.trim();

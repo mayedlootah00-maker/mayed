@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -9,7 +10,8 @@ import 'net_guard.dart';
 class MarketData {
   final http.Client httpClient;
   final HubClient hub;
-  MarketData({http.Client? httpClient, HubClient? hub})
+  File? athCacheFile;
+  MarketData({http.Client? httpClient, HubClient? hub, this.athCacheFile})
       : httpClient = httpClient ?? http.Client(),
         hub = hub ?? HubClient(httpClient: httpClient ?? http.Client());
 
@@ -27,14 +29,7 @@ class MarketData {
   Future<Map<String, double>> prices() async {
     final status = await hub.probe();
     hubNote = status.note;
-    if (status.publiclyReachable) {
-      final hubPrices = await _hubPrices();
-      if (hubPrices != null && hubPrices.isNotEmpty) {
-        dataSource = 'Optional host server prices';
-        return hubPrices;
-      }
-    }
-    dataSource = 'Public market prices';
+    dataSource = 'Binance public prices';
     final batch = await _allPrices();
     if (batch.isNotEmpty) return batch;
     final out = <String, double>{};
@@ -73,32 +68,6 @@ class MarketData {
       } catch (_) {}
     }
     return {};
-  }
-
-  Future<Map<String, double>?> _hubPrices() async {
-    final decoded = await hub.getJson(const ['/api/prices', '/api/public/prices', '/prices.json']);
-    if (decoded == null) return null;
-    final parsed = _parseHub(decoded);
-    return parsed.isEmpty ? null : parsed;
-  }
-
-  Future<Map<String, dynamic>?> hubPick() {
-    return hub.getJson(const ['/api/ai-pick', '/api/picks', '/api/briefing']);
-  }
-
-  Map<String, double> _parseHub(Object? decoded) {
-    final out = <String, double>{};
-    if (decoded is Map && decoded['prices'] is Map) {
-      decoded = decoded['prices'];
-    }
-    if (decoded is Map) {
-      for (final coin in coins) {
-        final raw = decoded[coin.symbol] ?? decoded[coin.shortName] ?? decoded[coin.id];
-        final value = raw is num ? raw.toDouble() : double.tryParse(raw?.toString() ?? '');
-        if (value != null && value > 0) out[coin.symbol] = value;
-      }
-    }
-    return out;
   }
 
   Future<double> lastPrice(String symbol) async {
@@ -161,21 +130,45 @@ class MarketData {
   }
 
   Future<Map<String, double>> athPrices(Map<String, Map<String, double>> fundamentals) async {
-    final out = <String, double>{};
+    final fresh = <String, double>{};
     for (final coin in coins) {
       final ath = fundamentals[coin.id]?['ath'] ?? 0;
-      if (ath > 0) out[coin.symbol] = ath;
+      if (ath > 0) fresh[coin.symbol] = ath;
     }
-    if (out.length >= coins.length ~/ 2) return out;
-    for (final coin in coins) {
-      if ((out[coin.symbol] ?? 0) > 0) continue;
-      try {
-        final rows = await candles(coin.symbol, 'All');
-        if (rows.isEmpty) continue;
-        out[coin.symbol] = rows.map((c) => c.high).reduce((a, b) => a > b ? a : b);
-      } catch (_) {}
+    if (fresh.isNotEmpty) {
+      await _writeAthCache(fresh);
+      return fresh;
     }
-    return out;
+    return _readAthCache();
+  }
+
+  Future<void> _writeAthCache(Map<String, double> ath) async {
+    final file = athCacheFile;
+    if (file == null) return;
+    try {
+      await file.parent.create(recursive: true);
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsString(jsonEncode(ath), flush: true);
+      if (await file.exists()) await file.delete();
+      await tmp.rename(file.path);
+    } catch (_) {}
+  }
+
+  Future<Map<String, double>> _readAthCache() async {
+    final file = athCacheFile;
+    if (file == null || !await file.exists()) return {};
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return {};
+      final out = <String, double>{};
+      decoded.forEach((key, value) {
+        final ath = value is num ? value.toDouble() : double.tryParse(value.toString()) ?? 0;
+        if (ath > 0) out[key.toString()] = ath;
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
   }
 
   Future<Map<String, Map<String, double>>> _gecko() async {

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Windows.Forms;
 
 internal static class Program
@@ -15,26 +16,22 @@ internal static class Program
             string exeDir = AppDomain.CurrentDomain.BaseDirectory;
             string runtime = ChooseRuntime(exeDir);
             string marker = Path.Combine(runtime, "payload.ok");
-            if (!File.Exists(marker))
+            byte[] payloadBytes = ReadPayload();
+            string payloadHash = Sha256(payloadBytes);
+            string installedHash = File.Exists(marker) ? File.ReadAllText(marker).Trim() : "";
+            if (!string.Equals(installedHash, payloadHash, StringComparison.OrdinalIgnoreCase))
             {
                 if (Directory.Exists(runtime))
                 {
                     Directory.Delete(runtime, true);
                 }
                 Directory.CreateDirectory(runtime);
-                using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+                using (var zipStream = new MemoryStream(payloadBytes))
+                using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Read))
                 {
-                    if (payload == null)
-                    {
-                        MessageBox.Show("Beta Two package is missing.", "Beta Two");
-                        return 1;
-                    }
-                    using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
-                    {
-                        zip.ExtractToDirectory(runtime);
-                    }
+                    zip.ExtractToDirectory(runtime);
                 }
-                File.WriteAllText(marker, "ok");
+                File.WriteAllText(marker, payloadHash);
             }
 
             string dataDir = ChooseData(exeDir);
@@ -54,6 +51,30 @@ internal static class Program
         {
             MessageBox.Show("Beta Two could not start.\n" + ex.Message, "Beta Two");
             return 1;
+        }
+    }
+
+    private static byte[] ReadPayload()
+    {
+        using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+        {
+            if (payload == null)
+            {
+                throw new InvalidOperationException("Beta Two package is missing.");
+            }
+            using (var copy = new MemoryStream())
+            {
+                payload.CopyTo(copy);
+                return copy.ToArray();
+            }
+        }
+    }
+
+    private static string Sha256(byte[] bytes)
+    {
+        using (var sha = SHA256.Create())
+        {
+            return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
     }
 

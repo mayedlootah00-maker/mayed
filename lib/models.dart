@@ -81,6 +81,8 @@ class Holding {
   final int dcaAdds;
   final bool soldAtAth;
   final double athAtSale;
+  final DateTime? lastBuyAt;
+  final double lastBuyPrice;
 
   const Holding({
     required this.symbol,
@@ -90,6 +92,8 @@ class Holding {
     this.dcaAdds = 0,
     this.soldAtAth = false,
     this.athAtSale = 0,
+    this.lastBuyAt,
+    this.lastBuyPrice = 0,
   }) : peakQty = peakQty ?? qty;
 
   double get avgCost => qty > 0 ? costUsd / qty : 0;
@@ -101,6 +105,8 @@ class Holding {
     int? dcaAdds,
     bool? soldAtAth,
     double? athAtSale,
+    DateTime? lastBuyAt,
+    double? lastBuyPrice,
   }) {
     return Holding(
       symbol: symbol,
@@ -110,6 +116,8 @@ class Holding {
       dcaAdds: dcaAdds ?? this.dcaAdds,
       soldAtAth: soldAtAth ?? this.soldAtAth,
       athAtSale: athAtSale ?? this.athAtSale,
+      lastBuyAt: lastBuyAt ?? this.lastBuyAt,
+      lastBuyPrice: lastBuyPrice ?? this.lastBuyPrice,
     );
   }
 
@@ -121,6 +129,8 @@ class Holding {
         'dcaAdds': dcaAdds,
         'soldAtAth': soldAtAth,
         'athAtSale': athAtSale,
+        'lastBuyAt': lastBuyAt?.toIso8601String(),
+        'lastBuyPrice': lastBuyPrice,
       };
 
   factory Holding.fromJson(Map<String, dynamic> json) => Holding(
@@ -131,6 +141,8 @@ class Holding {
         dcaAdds: (json['dcaAdds'] as num?)?.toInt() ?? 0,
         soldAtAth: json['soldAtAth'] == true,
         athAtSale: (json['athAtSale'] as num?)?.toDouble() ?? 0,
+        lastBuyAt: DateTime.tryParse(json['lastBuyAt']?.toString() ?? ''),
+        lastBuyPrice: (json['lastBuyPrice'] as num?)?.toDouble() ?? 0,
       );
 }
 

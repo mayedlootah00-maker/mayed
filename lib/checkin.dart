@@ -31,6 +31,23 @@ class CheckInGate {
     return CheckInDecision.send(batched.join(' | '));
   }
 
+  /// Types whose 5-minute window has ended and that still have a batched summary.
+  List<String> dueTypes({
+    required DateTime now,
+    required Map<String, String> lastSent,
+    required Map<String, List<String>> pending,
+  }) {
+    final due = <String>[];
+    for (final entry in pending.entries) {
+      if (entry.value.isEmpty) continue;
+      final previous = DateTime.tryParse(lastSent[entry.key] ?? '');
+      if (previous == null || now.difference(previous) >= window) {
+        due.add(entry.key);
+      }
+    }
+    return due;
+  }
+
   void markSent({
     required String type,
     required DateTime now,
@@ -43,11 +60,5 @@ class CheckInGate {
 }
 
 String scrubExactBalances(String input) {
-  var text = input;
-  text = text.replaceAll(RegExp(r'\$\s?\d[\d,]*(?:\.\d+)?'), '[balance omitted]');
-  text = text.replaceAll(
-    RegExp(r'\b\d[\d,]*(?:\.\d+)?\s*(USDT|USD)\b', caseSensitive: false),
-    '[balance omitted]',
-  );
-  return text;
+  return input.replaceAll(RegExp(r'\d[\d,]*(?:\.\d+)?'), '[number omitted]');
 }

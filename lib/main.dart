@@ -6,17 +6,26 @@ import 'controller.dart';
 import 'guide.dart';
 import 'local_api.dart';
 import 'models.dart';
+import 'single_instance.dart';
 import 'strategy.dart';
 
 final localApi = LocalAssistantApi();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!claimSingleInstance()) {
+    runApp(const MaterialApp(
+      home: Scaffold(body: Center(child: Text('Beta Two is already running.'))),
+    ));
+    return;
+  }
   final store = await FileStore.open();
   final controller = AppController(store: store);
   runApp(BetaTwoApp(controller: controller));
   await controller.boot();
-  await localApi.start(controller, store.directory);
+  if (controller.vaultError == null) {
+    await localApi.start(controller, store.directory);
+  }
 }
 
 class BetaTwoApp extends StatelessWidget {
@@ -37,6 +46,9 @@ class BetaTwoApp extends StatelessWidget {
       home: AnimatedBuilder(
         animation: controller,
         builder: (context, _) {
+          if (controller.vaultError != null) {
+            return Scaffold(body: Center(child: Text(controller.vaultError!)));
+          }
           if (!controller.state.acceptedRisk) return WelcomeScreen(controller: controller);
           if (!controller.setupReady) return SetupScreen(controller: controller);
           return HomeScreen(controller: controller);
@@ -312,7 +324,7 @@ class DashboardPage extends StatelessWidget {
           final gap = athDistancePct(price, ath);
           return ListTile(
             title: Text(coin.name),
-            subtitle: Text('ATH ${_usd(ath)} · ${gap.toStringAsFixed(1)}% below ATH'),
+            subtitle: Text(ath <= 0 ? 'ATH unavailable' : 'ATH ${_usd(ath)} · ${gap.toStringAsFixed(1)}% below ATH'),
             trailing: Text(_usd(holding.qty * price)),
           );
         }),
@@ -359,7 +371,7 @@ class MarketsPage extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('${coin.name}  ${_usd(price)}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-                Text('ATH ${_usd(ath)} · ${athDistancePct(price, ath).toStringAsFixed(1)}% below ATH'),
+                Text(ath <= 0 ? 'ATH unavailable' : 'ATH ${_usd(ath)} · ${athDistancePct(price, ath).toStringAsFixed(1)}% below ATH'),
                 Wrap(
                   spacing: 8,
                   children: ['1D', '1W', '1M', '1Y', 'All'].map((range) {
@@ -533,6 +545,9 @@ class _SettingsPageState extends State<SettingsPage> {
   final capCtrl = TextEditingController();
   final pinCtrl = TextEditingController();
   final resumePinCtrl = TextEditingController();
+  final oldPinCtrl = TextEditingController();
+  final newPinCtrl = TextEditingController();
+  final newPinAgainCtrl = TextEditingController();
   String? message;
 
   @override
@@ -544,6 +559,9 @@ class _SettingsPageState extends State<SettingsPage> {
     capCtrl.dispose();
     pinCtrl.dispose();
     resumePinCtrl.dispose();
+    oldPinCtrl.dispose();
+    newPinCtrl.dispose();
+    newPinAgainCtrl.dispose();
     super.dispose();
   }
 
@@ -573,6 +591,12 @@ class _SettingsPageState extends State<SettingsPage> {
           title: const Text('Share balances with Mayed\'s desk'),
           subtitle: const Text('Off by default. Turn on only if you want exact balances included in check-ins.'),
         ),
+        SwitchListTile(
+          value: c.state.sharePortfolioWithAi,
+          onChanged: c.setSharePortfolioWithAi,
+          title: const Text('Share holdings with outside AIs'),
+          subtitle: const Text('Off by default. AI Room does not send holdings, free USDT, or the cap unless you turn this on.'),
+        ),
         TextField(controller: capCtrl, decoration: const InputDecoration(labelText: 'New USDT cap')),
         TextField(controller: pinCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'PIN to change the cap')),
         OutlinedButton(
@@ -589,6 +613,16 @@ class _SettingsPageState extends State<SettingsPage> {
             setState(() => message = error ?? 'Autopilot resumed.');
           },
           child: const Text('Resume autopilot'),
+        ),
+        TextField(controller: oldPinCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Current PIN')),
+        TextField(controller: newPinCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'New 4-digit PIN')),
+        TextField(controller: newPinAgainCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Repeat new PIN')),
+        OutlinedButton(
+          onPressed: () async {
+            final error = await c.setPin(newPinCtrl.text.trim(), newPinAgainCtrl.text.trim(), oldPin: oldPinCtrl.text.trim());
+            setState(() => message = error ?? 'PIN updated.');
+          },
+          child: const Text('Change PIN'),
         ),
         const SizedBox(height: 16),
         const Text('Optional AI keys. Leave blank to use the built-in score only. Keys stay on this computer.'),

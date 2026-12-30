@@ -13,11 +13,11 @@ const setupGuideSections = <(String, String)>[
   ),
   (
     'PIN, cap, and Allow',
-    'Set your own 4-digit PIN. Choose how much USDT the app may use. Changing the cap or turning autopilot on needs the PIN. Read the risk screen, then press Allow automated investment. Allow does not buy immediately. Money stays in USDT while Beta Two watches.',
+    'Set your own 4-digit PIN. Choose a USDT cap of at least 50. Changing the cap, changing the PIN, or turning autopilot on needs the PIN. Read the risk screen, then press Allow automated investment. Allow does not buy immediately. Money stays in USDT while Beta Two watches.',
   ),
   (
     'How it buys and sells',
-    'It watches top liquid coins only. It buys a step only when a picked coin has fallen, is well below its recent range, selling has slowed, and the price starts turning up from the low. It buys in steps and keeps cash for deeper dips. It holds until that coin is at or within about 2% of its all-time high, then sells. You can choose sell all, or sell 80% and keep the rest. The dashboard shows each held coin ATH and the distance to it.',
+    'It watches top liquid coins only and uses Binance prices. It buys a step only when a picked coin has fallen, is well below its recent range, selling has slowed, and the price starts turning up from the low. A later step waits 24 hours and needs a price at least 3% lower. It keeps cash for deeper dips. It holds until that coin is at or within about 2% of a verified all-time high, then sells. If the all-time high is unavailable, it does not sell. You can choose sell all, or sell 80% and keep the rest.',
   ),
   (
     'Safety',
@@ -29,7 +29,7 @@ const setupGuideSections = <(String, String)>[
   ),
   (
     'Support and updates',
-    'Support chat sends a scrubbed message. Keys and the PIN are removed first. Balances are included only if you tick the box. On start and every 6 hours the app checks GitHub for a newer Beta Two release. Update available appears only when a SHA-256 checksum is published. Autopilot pauses during the update.',
+    'Support chat sends a scrubbed message. Keys and the PIN are removed first. Balances are included only if you tick the box. On start and every 6 hours the app checks GitHub for a newer beta-two release. Update available appears only when a SHA-256 checksum is published. Autopilot pauses during the update and resumes after restart only if you did not press Pause during the download.',
   ),
   (
     'Check-ins with Mayed\'s desk',

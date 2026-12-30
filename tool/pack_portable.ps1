@@ -35,9 +35,11 @@ if ($LASTEXITCODE -ne 0) { throw "Portable launcher compile failed" }
 Copy-Item (Join-Path $root "SETUP_GUIDE.md") (Join-Path $dist "SETUP_GUIDE.md")
 Copy-Item (Join-Path $root "GROK_APP_NOTES.md") (Join-Path $dist "GROK_APP_NOTES.md")
 Copy-Item (Join-Path $root "README.txt") (Join-Path $dist "README.txt")
-$hash = (Get-FileHash -Algorithm SHA256 -Path $outExe).Hash.ToLower()
-@(
-  "$hash  BetaTwo.exe"
-) | Set-Content -Encoding ascii (Join-Path $dist "SHA256SUMS.txt")
+$lines = @()
+foreach ($name in @("BetaTwo.exe", "SETUP_GUIDE.md", "GROK_APP_NOTES.md", "README.txt")) {
+  $hash = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $dist $name)).Hash.ToLower()
+  $lines += "$hash  $name"
+}
+$lines | Set-Content -Encoding ascii (Join-Path $dist "SHA256SUMS.txt")
 Write-Host "Packed $outExe"
 Write-Host "SHA256 $hash"

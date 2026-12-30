@@ -48,14 +48,17 @@ class AppController extends ChangeNotifier {
   String watchStatus = 'Set up Binance keys, a PIN, and a USDT cap.';
   List<String> watchNotes = [];
   String? error;
+  String? vaultError;
   String? updateNote;
   UpdateInfo? update;
   AiRoomResult? room;
   bool loading = true;
   bool hubPublic = false;
   bool updating = false;
+  bool _running = false;
   Timer? _watchTimer;
   Timer? _updateTimer;
+  Timer? _checkInFlushTimer;
 
   AppController({
     required this.store,
@@ -78,10 +81,11 @@ class AppController extends ChangeNotifier {
 
   bool get hasPin => (state.pinHash ?? '').isNotEmpty && (state.pinSalt ?? '').isNotEmpty;
   bool get hasKeys => (state.apiKey ?? '').isNotEmpty && (state.apiSecret ?? '').isNotEmpty;
-  bool get setupReady => hasKeys && state.keysTested && hasPin && state.capUsd >= 20;
+  bool get setupReady => hasKeys && state.keysTested && hasPin && state.capUsd >= minCapUsd;
   double get cash => state.usdtFree;
   List<Holding> get holdings => state.holdings.where((holding) => holding.qty > 0).toList();
   List<ValuePoint> get history => state.history;
+  bool get autopilotRunning => _running;
 
   double get portfolioValue {
     var total = cash;
@@ -94,19 +98,92 @@ class AppController extends ChangeNotifier {
   Future<void> boot() async {
     NetGuard.allowConfiguredHost(supportWebhookUrl);
     NetGuard.allowConfiguredHost(supportRepliesUrl);
-    state = await store.load();
+    if (store is FileStore) {
+      final dir = (store as FileStore).directory;
+      market.athCacheFile = File('${dir.path}${Platform.pathSeparator}ath-cache.json');
+    }
+    try {
+      state = await store.load();
+    } on VaultUnreadable catch (e) {
+      vaultError = e.message;
+      status = e.message;
+      loading = false;
+      notifyListeners();
+      return;
+    }
     state.installId ??= _newInstallId();
+    if (state.resumeAfterUpdate) {
+      final canResume = state.automationOn && setupReady;
+      state.resumeAfterUpdate = false;
+      if (canResume) {
+        state.paused = false;
+        state.pauseReason = '';
+        state.pauseSource = '';
+      }
+    }
     await store.save(state);
+    if (hasKeys) {
+      final problem = await exchange.testKey(apiKey: state.apiKey!, secret: state.apiSecret!);
+      if (problem != null) {
+        state.keysTested = false;
+        if (state.automationOn) {
+          state.paused = true;
+          state.pauseReason = problem;
+          state.pauseSource = 'key-check';
+        }
+        await store.save(state);
+      }
+    }
     await refresh();
     await checkForUpdate();
     _watchTimer = Timer.periodic(const Duration(minutes: 5), (_) => runAutopilot());
     _updateTimer = Timer.periodic(const Duration(hours: 6), (_) => checkForUpdate());
+    _checkInFlushTimer = Timer.periodic(const Duration(minutes: 1), (_) => flushCheckIns());
   }
 
   Future<void> refresh() async {
+    if (vaultError != null) return;
     loading = true;
     error = null;
     notifyListeners();
+    try {
+      final marketOk = await _refreshMarket();
+      if (!marketOk) {
+        error = 'Could not refresh public prices. Check the internet and try again.';
+        status = 'Waiting for public market prices';
+        _noteError(error!);
+      } else {
+        await loadChart(selectedSymbol, chartRange);
+        if (hasKeys) {
+          try {
+            await _syncAccount();
+          } catch (e) {
+            _noteError('Could not read the Binance account.');
+          }
+        }
+        _recordValue();
+        await store.save(state);
+        if (state.automationOn && !state.paused && !updating) {
+          await runAutopilot();
+        } else {
+          _previewWatch();
+          status = state.paused
+              ? 'Autopilot paused'
+              : setupReady
+                  ? 'Ready. Money stays in USDT until you press Allow.'
+                  : 'Finish setup: Binance keys, PIN, and USDT cap.';
+        }
+      }
+    } catch (e) {
+      error = 'Could not refresh public prices. Check the internet and try again.';
+      status = 'Waiting for public market prices';
+      _noteError(error!);
+    }
+    loading = false;
+    notifyListeners();
+  }
+
+  Future<bool> _refreshMarket() async {
     try {
       prices = await market.prices();
       hubPublic = market.hub.lastStatus.publiclyReachable;
@@ -124,33 +201,10 @@ class AppController extends ChangeNotifier {
         }
       }
       await _loadDips();
-      await loadChart(selectedSymbol, chartRange);
-      if (hasKeys) {
-        try {
-          await _syncAccount();
-        } catch (e) {
-          _noteError('Could not read the Binance account.');
-        }
-      }
-      _recordValue();
-      await store.save(state);
-      if (state.automationOn && !state.paused && !updating) {
-        await runAutopilot();
-      } else {
-        _previewWatch();
-        status = state.paused
-            ? 'Autopilot paused'
-            : setupReady
-                ? 'Ready. Money stays in USDT until you press Allow.'
-                : 'Finish setup: Binance keys, PIN, and USDT cap.';
-      }
-    } catch (e) {
-      error = 'Could not refresh public prices. Check the internet and try again.';
-      status = 'Waiting for public market prices';
-      _noteError(error!);
+      return prices.isNotEmpty;
+    } catch (_) {
+      return false;
     }
-    loading = false;
-    notifyListeners();
   }
 
   Future<void> loadChart(String symbol, String range) async {
@@ -170,19 +224,54 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String?> setPin(String pin, String again) async {
+  Future<String?> setPin(String pin, String again, {String oldPin = ''}) async {
+    if (hasPin) {
+      final oldOk = await verifyPin(oldPin);
+      if (!oldOk) return pinLockMessage() ?? 'Enter the current PIN to change it.';
+    }
     if (!PinCrypto.isFourDigitPin(pin)) return 'Use a 4-digit PIN.';
     if (pin != again) return 'The two PINs do not match.';
     final salt = PinCrypto.randomSalt();
     state.pinSalt = base64Encode(salt);
     state.pinHash = PinCrypto.hashPin(pin, salt);
+    state.pinFailCount = 0;
+    state.pinLockedUntil = null;
     await store.save(state);
     notifyListeners();
     return null;
   }
 
+  String? pinLockMessage() {
+    final until = DateTime.tryParse(state.pinLockedUntil ?? '');
+    if (until != null && DateTime.now().isBefore(until)) {
+      return 'Too many wrong PIN attempts. Wait 15 minutes.';
+    }
+    return null;
+  }
+
+  Future<bool> verifyPin(String pin) async {
+    if (!hasPin) return false;
+    final locked = pinLockMessage();
+    if (locked != null) return false;
+    final ok = PinCrypto.verifyPin(pin, state.pinSalt!, state.pinHash!);
+    if (ok) {
+      state.pinFailCount = 0;
+      state.pinLockedUntil = null;
+      await store.save(state);
+      return true;
+    }
+    state.pinFailCount += 1;
+    if (state.pinFailCount >= 5) {
+      state.pinLockedUntil = DateTime.now().add(const Duration(minutes: 15)).toIso8601String();
+      state.pinFailCount = 0;
+    }
+    await store.save(state);
+    return false;
+  }
+
   bool checkPin(String pin) {
     if (!hasPin) return false;
+    if (pinLockMessage() != null) return false;
     return PinCrypto.verifyPin(pin, state.pinSalt!, state.pinHash!);
   }
 
@@ -207,8 +296,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<String?> setCap(double cap, String pin) async {
-    if (!checkPin(pin)) return 'Enter your PIN to change the cap.';
-    if (cap < 20) return 'The cap must be at least 20 USDT. Start small.';
+    if (!await verifyPin(pin)) return pinLockMessage() ?? 'Enter your PIN to change the cap.';
+    if (cap < minCapUsd) return 'The cap must be at least 50 USDT. Start small.';
     if (hasKeys && cap > state.usdtFree + _holdingsValue() + 0.01) {
       return 'The cap cannot be higher than the USDT and coins this app can see.';
     }
@@ -260,6 +349,7 @@ class AppController extends ChangeNotifier {
         holdings: holdings,
         usdtFree: state.usdtFree,
         capUsd: state.capUsd,
+        sharePortfolio: state.sharePortfolioWithAi,
       ),
       grokKey: state.grokKey,
       claudeKey: state.claudeKey,
@@ -277,6 +367,12 @@ class AppController extends ChangeNotifier {
 
   Future<void> setShareBalancesWithDesk(bool share) async {
     state.shareBalancesWithDesk = share;
+    await store.save(state);
+    notifyListeners();
+  }
+
+  Future<void> setSharePortfolioWithAi(bool share) async {
+    state.sharePortfolioWithAi = share;
     await store.save(state);
     notifyListeners();
   }
@@ -309,9 +405,29 @@ class AppController extends ChangeNotifier {
         'reason': 'Check-ins are limited to one per type every 5 minutes. This update was batched.',
       };
     }
+    return _sendCheckIn(cleanType, decision.summary, now);
+  }
+
+  Future<void> flushCheckIns() async {
+    if (!state.checkInEnabled || vaultError != null) return;
+    final now = DateTime.now();
+    final due = checkInGate.dueTypes(
+      now: now,
+      lastSent: state.checkInLastSent,
+      pending: state.checkInPending,
+    );
+    for (final type in due) {
+      final batched = [...?state.checkInPending[type]];
+      if (batched.isEmpty) continue;
+      state.checkInPending.remove(type);
+      await _sendCheckIn(type, batched.join(' | '), now);
+    }
+  }
+
+  Future<Map<String, dynamic>> _sendCheckIn(String cleanType, String summary, DateTime now) async {
     final problem = await support.sendCheckIn(
       type: cleanType,
-      summary: decision.summary,
+      summary: summary,
       installId: state.installId ?? '',
       knownSecrets: [
         state.apiKey ?? '',
@@ -325,7 +441,7 @@ class AppController extends ChangeNotifier {
       balances: state.shareBalancesWithDesk ? _balanceSnapshot() : null,
     );
     if (problem != null) {
-      state.checkInPending.putIfAbsent(cleanType, () => <String>[]).add(safeSummary);
+      state.checkInPending.putIfAbsent(cleanType, () => <String>[]).add(summary);
       await store.save(state);
       return {'ok': false, 'sent': false, 'reason': problem};
     }
@@ -360,20 +476,23 @@ class AppController extends ChangeNotifier {
   }
 
   Future<String?> allowAutomation(String pin) async {
-    if (!setupReady) return 'Save tested Binance keys, a PIN, and a USDT cap first.';
-    if (!checkPin(pin)) return 'That PIN is not correct.';
+    if (!setupReady) return 'Save tested Binance keys, a PIN, and a USDT cap of at least 50 USDT first.';
+    if (!await verifyPin(pin)) return pinLockMessage() ?? 'That PIN is not correct.';
     state.automationOn = true;
     state.paused = false;
     state.pauseReason = '';
+    state.pauseSource = '';
     _log('allow', '', 'Automated investing is on. Beta Two will keep the money in USDT and wait for a dip that is starting to bottom.');
     await store.save(state);
     await runAutopilot();
     return null;
   }
 
-  Future<void> pauseAll({String reason = 'Paused by you.'}) async {
+  Future<void> pauseAll({String reason = 'Paused by you.', String source = 'user'}) async {
     state.paused = true;
     state.pauseReason = reason;
+    state.pauseSource = source;
+    if (source != 'update') state.resumeAfterUpdate = false;
     _log('pause', '', reason);
     await store.save(state);
     status = 'Autopilot paused';
@@ -381,30 +500,64 @@ class AppController extends ChangeNotifier {
   }
 
   Future<String?> resumeAutomation(String pin) async {
-    if (!checkPin(pin)) return 'Enter your PIN to turn autopilot back on.';
+    if (!setupReady || !state.automationOn) {
+      return 'Autopilot has not been allowed in the app yet.';
+    }
+    if (!await verifyPin(pin)) return pinLockMessage() ?? 'Enter your PIN to turn autopilot back on.';
     state.paused = false;
     state.pauseReason = '';
-    state.automationOn = true;
+    state.pauseSource = '';
     _log('resume', '', 'Autopilot is on again. Money stays in USDT until a dip bottoms.');
     await store.save(state);
     await runAutopilot();
     return null;
   }
 
-  Future<void> runAutopilot() async {
-    if (!state.automationOn || state.paused || updating || !hasKeys) {
-      _previewWatch();
-      notifyListeners();
-      return;
+  Future<String?> resumeFromApi() async {
+    if (!state.automationOn) return 'Autopilot has not been allowed in the app yet.';
+    if (!state.paused) return null;
+    if (state.pauseSource != 'local-api') {
+      return 'This pause can only be cleared in the app with the PIN.';
     }
+    state.paused = false;
+    state.pauseReason = '';
+    state.pauseSource = '';
+    await store.save(state);
+    await runAutopilot();
+    return null;
+  }
+
+  Future<void> runAutopilot() async {
+    if (_running) return;
+    _running = true;
     try {
+      if (!state.automationOn || state.paused || updating || !hasKeys) {
+        _previewWatch();
+        notifyListeners();
+        return;
+      }
+      final marketOk = await _refreshMarket();
+      if (!marketOk) {
+        status = 'Autopilot skipped this check because prices could not be refreshed.';
+        watchStatus = status;
+        notifyListeners();
+        return;
+      }
+      for (final holding in holdings) {
+        if ((prices[holding.symbol] ?? 0) <= 0) {
+          status = 'Autopilot skipped because a held coin has no price.';
+          watchStatus = status;
+          notifyListeners();
+          return;
+        }
+      }
       await _syncAccount();
-      await _loadDips();
       final snap = _snapshot();
       if (lossFloorHit(snap, state.maxLossPct)) {
         await pauseAll(
           reason:
               'Max-loss floor reached. Holdings fell about ${state.maxLossPct.toStringAsFixed(0)}% below cost, so autopilot paused and is waiting for you.',
+          source: 'max-loss',
         );
         return;
       }
@@ -413,10 +566,24 @@ class AppController extends ChangeNotifier {
       watchNotes = plan.notes;
       status = plan.status;
       for (final action in plan.actions) {
-        if (action.kind == 'sell') {
-          await _sell(action);
-        } else if (action.kind == 'buy') {
-          await _buy(action);
+        if (state.paused || updating) break;
+        try {
+          if (action.kind == 'sell') {
+            await _sell(action);
+          } else if (action.kind == 'buy') {
+            await _buy(action);
+          }
+          await store.save(state);
+        } on OrderOutcomeUnknown {
+          await pauseAll(
+            reason: 'An order result is unknown. Autopilot paused so the same order is not sent twice.',
+            source: 'order-unknown',
+          );
+          return;
+        } catch (e) {
+          _noteError('One autopilot action failed.');
+          _log('skip', action.symbol, 'Skipped ${action.kind} on ${action.symbol}. ${e.toString().replaceFirst('Exception: ', '')}');
+          await store.save(state);
         }
       }
       if (plan.actions.isEmpty) {
@@ -427,6 +594,8 @@ class AppController extends ChangeNotifier {
     } catch (e) {
       _noteError('Autopilot check failed.');
       status = 'Autopilot could not finish this check.';
+    } finally {
+      _running = false;
     }
     notifyListeners();
   }
@@ -476,17 +645,27 @@ class AppController extends ChangeNotifier {
     if (update == null) return 'No update is ready.';
     final wasRunning = state.automationOn && !state.paused;
     updating = true;
-    await pauseAll(reason: 'Paused for a verified app update.');
+    state.resumeAfterUpdate = wasRunning;
+    await pauseAll(reason: 'Paused for a verified app update.', source: 'update');
     try {
       final dir = await Directory.systemTemp.createTemp('beta-two-update');
       final file = await updater.downloadAndVerify(update!, dir);
+      if (!state.resumeAfterUpdate) {
+        // User pressed Pause during the download. Stay paused after restart.
+      }
+      await store.save(state);
       await updater.replaceAndRestart(file);
       return null;
     } catch (e) {
       updating = false;
-      if (wasRunning) {
+      if (wasRunning && state.resumeAfterUpdate) {
         state.paused = false;
         state.pauseReason = '';
+        state.pauseSource = '';
+        state.resumeAfterUpdate = false;
+        await store.save(state);
+      } else {
+        state.resumeAfterUpdate = false;
         await store.save(state);
       }
       notifyListeners();
@@ -497,6 +676,7 @@ class AppController extends ChangeNotifier {
   void disposeTimers() {
     _watchTimer?.cancel();
     _updateTimer?.cancel();
+    _checkInFlushTimer?.cancel();
   }
 
   Future<void> _loadDips() async {
@@ -506,7 +686,8 @@ class AppController extends ChangeNotifier {
     };
     for (final symbol in symbols) {
       try {
-        final candles = await market.candles(symbol, 'DIP');
+        var candles = await market.candles(symbol, 'DIP');
+        candles = closedFourHourCandles(candles, DateTime.now());
         dips[symbol] = readDip(symbol, candles, prices[symbol] ?? 0);
       } catch (_) {
         dips[symbol] = readDip(symbol, const [], prices[symbol] ?? 0);
@@ -533,31 +714,28 @@ class AppController extends ChangeNotifier {
       usdtFree: state.usdtFree,
       sellAllAtAth: state.sellAllAtAth,
       partialSellPct: state.partialSellPct,
+      now: DateTime.now(),
     );
   }
+
+  Future<void> syncAccountForTest() => _syncAccount();
 
   Future<void> _syncAccount() async {
     final balances = await exchange.balances(apiKey: state.apiKey!, secret: state.apiSecret!);
     state.usdtFree = balances['USDT'] ?? 0;
-    for (final coin in coins) {
-      final qty = balances[coin.shortName] ?? 0;
-      final index = state.holdings.indexWhere((holding) => holding.symbol == coin.symbol);
-      if (qty <= 0) {
-        if (index >= 0) state.holdings.removeAt(index);
-        continue;
-      }
-      final price = prices[coin.symbol] ?? 0;
-      if (index < 0) {
-        state.holdings.add(Holding(symbol: coin.symbol, qty: qty, costUsd: qty * price));
-      } else {
-        final current = state.holdings[index];
-        final cost = current.qty > 0 ? current.costUsd * (qty / current.qty) : qty * price;
-        state.holdings[index] = current.copyWith(qty: qty, costUsd: cost);
-      }
+    final next = <Holding>[];
+    for (final holding in state.holdings) {
+      final free = balances[coinBySymbol(holding.symbol).shortName] ?? 0;
+      final qty = holding.qty < free ? holding.qty : free;
+      if (qty <= 0) continue;
+      final cost = holding.qty > 0 ? holding.costUsd * (qty / holding.qty) : 0.0;
+      next.add(holding.copyWith(qty: qty, costUsd: cost));
     }
+    state.holdings = next;
   }
 
   Future<void> _buy(StrategyAction action) async {
+    if (state.paused || updating) return;
     final order = await exchange.marketBuy(
       apiKey: state.apiKey!,
       secret: state.apiSecret!,
@@ -570,24 +748,36 @@ class AppController extends ChangeNotifier {
     _log('buy', action.symbol, action.reason, usd: cost);
     state.usdtFree = (state.usdtFree - cost).clamp(0, double.infinity);
     final index = state.holdings.indexWhere((holding) => holding.symbol == action.symbol);
+    final fillPrice = qty > 0 ? cost / qty : price;
     if (index < 0) {
-      state.holdings.add(Holding(symbol: action.symbol, qty: qty, costUsd: cost, dcaAdds: 1));
+      state.holdings.add(Holding(
+        symbol: action.symbol,
+        qty: qty,
+        costUsd: cost,
+        dcaAdds: 1,
+        lastBuyAt: DateTime.now(),
+        lastBuyPrice: fillPrice,
+      ));
     } else {
       final current = state.holdings[index];
       state.holdings[index] = current.copyWith(
         qty: current.qty + qty,
         costUsd: current.costUsd + cost,
         dcaAdds: current.dcaAdds + 1,
+        lastBuyAt: DateTime.now(),
+        lastBuyPrice: fillPrice,
       );
     }
   }
 
   Future<void> _sell(StrategyAction action) async {
+    if (state.paused || updating) return;
     final order = await exchange.marketSell(
       apiKey: state.apiKey!,
       secret: state.apiSecret!,
       symbol: action.symbol,
       quantity: action.qty,
+      price: prices[action.symbol] ?? 0,
     );
     final qty = double.tryParse(order['executedQty']?.toString() ?? '') ?? action.qty;
     final proceeds = double.tryParse(order['cummulativeQuoteQty']?.toString() ?? '') ?? action.usd;
@@ -643,4 +833,13 @@ class AppController extends ChangeNotifier {
     final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
     return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
+}
+
+List<Candle> closedFourHourCandles(List<Candle> candles, DateTime now) {
+  if (candles.isEmpty) return candles;
+  final last = candles.last;
+  if (now.isBefore(last.time.add(const Duration(hours: 4)))) {
+    return candles.sublist(0, candles.length - 1);
+  }
+  return candles;
 }

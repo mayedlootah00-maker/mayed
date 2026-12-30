@@ -1,3 +1,4 @@
+import 'config.dart';
 import 'models.dart';
 
 class StrategyAction {
@@ -42,8 +43,9 @@ class StrategySnapshot {
   final double partialSellPct;
   final double athNearPct;
   final double cashReservePct;
+  final DateTime now;
 
-  const StrategySnapshot({
+  StrategySnapshot({
     required this.holdings,
     required this.prices,
     required this.athPrices,
@@ -57,7 +59,8 @@ class StrategySnapshot {
     this.partialSellPct = 80,
     this.athNearPct = 2,
     this.cashReservePct = 25,
-  });
+    DateTime? now,
+  }) : now = now ?? DateTime.fromMillisecondsSinceEpoch(0);
 
   double get investedCost => holdings.fold(0, (sum, holding) => sum + holding.costUsd);
 
@@ -173,7 +176,11 @@ StrategyPlan planStrategy(StrategySnapshot snap) {
     if (holding.qty <= 0) continue;
     final price = snap.prices[holding.symbol] ?? 0;
     final ath = snap.athPrices[holding.symbol] ?? 0;
-    if (price <= 0 || ath <= 0) continue;
+    if (price <= 0) continue;
+    if (ath <= 0) {
+      notes.add('ATH unavailable');
+      continue;
+    }
     if (holding.soldAtAth && ath <= holding.athAtSale * 1.001) continue;
     if (!nearAllTimeHigh(price, ath, snap.athNearPct)) continue;
     final fraction = snap.sellAllAtAth ? 1.0 : (snap.partialSellPct.clamp(1, 99) / 100);
@@ -212,11 +219,22 @@ StrategyPlan planStrategy(StrategySnapshot snap) {
     if (!alreadyHeld && steps >= maxBuySteps) continue;
     final price = snap.prices[pick.coin.symbol] ?? 0;
     if (price <= 0) continue;
+    if (snap.capUsd < minCapUsd) continue;
+    if (alreadyHeld) {
+      final lastAt = existing.lastBuyAt;
+      final lastPrice = existing.lastBuyPrice;
+      if (lastAt == null || lastPrice <= 0) continue;
+      if (snap.now.difference(lastAt) < const Duration(hours: 24)) continue;
+      if (price > lastPrice * 0.97) continue;
+    }
     final spentOnCoin = existing?.costUsd ?? 0;
     final roomCap = snap.capUsd - invested;
     final roomCoin = snap.perCoinLimitUsd - spentOnCoin;
     final spendable = cash - reserve;
-    final step = (snap.capUsd * 0.10).clamp(minOrderUsd, snap.perCoinLimitUsd / 2);
+    final stepCap = snap.perCoinLimitUsd / 2;
+    final rawStep = snap.capUsd * 0.10;
+    final step = stepCap < minOrderUsd ? 0.0 : rawStep.clamp(minOrderUsd, stepCap).toDouble();
+    if (step < minOrderUsd) continue;
     final usd = [step, roomCap, roomCoin, spendable].reduce((a, b) => a < b ? a : b);
     if (usd < minOrderUsd) continue;
     actions.add(StrategyAction(
@@ -234,6 +252,8 @@ StrategyPlan planStrategy(StrategySnapshot snap) {
         qty: addQty,
         costUsd: usd,
         dcaAdds: 1,
+        lastBuyAt: snap.now,
+        lastBuyPrice: price,
       );
     } else {
       working[pick.coin.symbol] = existing.copyWith(
@@ -241,6 +261,8 @@ StrategyPlan planStrategy(StrategySnapshot snap) {
         costUsd: existing.costUsd + usd,
         dcaAdds: existing.dcaAdds + 1,
         peakQty: existing.peakQty > existing.qty + addQty ? existing.peakQty : existing.qty + addQty,
+        lastBuyAt: snap.now,
+        lastBuyPrice: price,
       );
     }
   }

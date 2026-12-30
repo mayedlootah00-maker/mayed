@@ -217,14 +217,13 @@ Map<String, dynamic> aiRoomContext({
   required List<Holding> holdings,
   required double usdtFree,
   required double capUsd,
+  bool sharePortfolio = false,
 }) {
   final best = picks.isEmpty ? null : picks.first;
-  return {
+  final context = <String, dynamic>{
     'bestPick': best?.coin.name ?? 'none',
     'bestReason': best?.reason ?? 'No pick yet.',
     'status': status,
-    'usdtFree': usdtFree,
-    'capUsd': capUsd,
     'prices': prices,
     'headlines': headlines.take(8).toList(),
     'picks': picks
@@ -235,11 +234,16 @@ Map<String, dynamic> aiRoomContext({
               'reason': pick.reason,
             })
         .toList(),
-    'holdings': holdings
+  };
+  if (sharePortfolio) {
+    context['usdtFree'] = usdtFree;
+    context['capUsd'] = capUsd;
+    context['holdings'] = holdings
         .map((holding) => {
               'symbol': holding.symbol,
               'qty': holding.qty,
             })
-        .toList(),
-  };
+        .toList();
+  }
+  return context;
 }

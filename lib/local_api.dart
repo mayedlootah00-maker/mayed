@@ -124,19 +124,16 @@ class LocalAssistantApi {
       return;
     }
     if (request.method == 'POST' && path == '/pause') {
-      await controller.pauseAll(reason: 'Paused from the local assistant API.');
+      await controller.pauseAll(reason: 'Paused from the local assistant API.', source: 'local-api');
       await _reply(request, 200, {'ok': true, 'paused': true});
       return;
     }
     if (request.method == 'POST' && path == '/resume') {
-      if (!controller.state.automationOn) {
-        await _reply(request, 409, {'error': 'Autopilot has not been allowed in the app yet.'});
+      final problem = await controller.resumeFromApi();
+      if (problem != null) {
+        await _reply(request, 409, {'error': problem});
         return;
       }
-      controller.state.paused = false;
-      controller.state.pauseReason = '';
-      await controller.store.save(controller.state);
-      await controller.runAutopilot();
       await _reply(request, 200, {'ok': true, 'paused': false});
       return;
     }
