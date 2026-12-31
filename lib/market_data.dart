@@ -22,14 +22,12 @@ class MarketData {
     'https://api2.binance.com',
   ];
 
-  String dataSource = 'Public market prices';
   String hubNote =
-      'The host server is optional. Beta Two works on its own with public prices and built-in scoring.';
+      'The host server is optional. Trading uses Binance prices. Built-in scoring works without the host.';
 
   Future<Map<String, double>> prices() async {
     final status = await hub.probe();
     hubNote = status.note;
-    dataSource = 'Binance public prices';
     final batch = await _allPrices();
     if (batch.isNotEmpty) return batch;
     final out = <String, double>{};

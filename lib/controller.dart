@@ -53,7 +53,6 @@ class AppController extends ChangeNotifier {
   UpdateInfo? update;
   AiRoomResult? room;
   bool loading = true;
-  bool hubPublic = false;
   bool updating = false;
   bool _running = false;
   Future<void> _accountChain = Future.value();
@@ -83,13 +82,11 @@ class AppController extends ChangeNotifier {
   bool get hasPin => (state.pinHash ?? '').isNotEmpty && (state.pinSalt ?? '').isNotEmpty;
   bool get hasKeys => (state.apiKey ?? '').isNotEmpty && (state.apiSecret ?? '').isNotEmpty;
   bool get setupReady => hasKeys && state.keysTested && hasPin && state.capUsd >= minCapUsd;
-  double get cash => state.usdtFree;
   List<Holding> get holdings => state.holdings.where((holding) => holding.qty > 0).toList();
   List<ValuePoint> get history => state.history;
-  bool get autopilotRunning => _running;
 
   double get portfolioValue {
-    var total = cash;
+    var total = state.usdtFree;
     for (final holding in holdings) {
       total += holding.qty * (prices[holding.symbol] ?? 0);
     }
@@ -199,7 +196,6 @@ class AppController extends ChangeNotifier {
   Future<bool> _refreshMarket() async {
     try {
       prices = await market.prices();
-      hubPublic = market.hub.lastStatus.publiclyReachable;
       headlines = await newsFeed.headlines();
       final fundamentals = await market.fundamentals();
       liquid = liquidCoins(fundamentals);
@@ -282,12 +278,6 @@ class AppController extends ChangeNotifier {
     return false;
   }
 
-  bool checkPin(String pin) {
-    if (!hasPin) return false;
-    if (pinLockMessage() != null) return false;
-    return PinCrypto.verifyPin(pin, state.pinSalt!, state.pinHash!);
-  }
-
   Future<String?> saveAndTestKeys(String apiKey, String apiSecret) async {
     final key = apiKey.trim();
     final secret = apiSecret.trim();
@@ -329,13 +319,6 @@ class AppController extends ChangeNotifier {
 
   Future<void> setSellAllAtAth(bool sellAll) async {
     state.sellAllAtAth = sellAll;
-    await store.save(state);
-    notifyListeners();
-  }
-
-  Future<void> saveAiKey(String key) async {
-    state.aiKey = key.trim().isEmpty ? null : key.trim();
-    state.openaiKey = state.aiKey;
     await store.save(state);
     notifyListeners();
   }
@@ -679,9 +662,7 @@ class AppController extends ChangeNotifier {
     try {
       final dir = await Directory.systemTemp.createTemp('beta-two-update');
       final file = await updater.downloadAndVerify(update!, dir);
-      if (!state.resumeAfterUpdate) {
-        // User pressed Pause during the download. Stay paused after restart.
-      }
+      // If Pause was pressed during the download, resumeAfterUpdate is already false.
       await store.save(state);
       await updater.replaceAndRestart(file);
       return null;

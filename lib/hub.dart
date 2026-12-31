@@ -19,7 +19,7 @@ class HubClient {
 
   HubStatus lastStatus = const HubStatus(
     publiclyReachable: false,
-    note: 'The host server is optional. Beta Two works on its own with public prices and built-in scoring.',
+    note: 'The host server is optional. Trading uses Binance prices. Built-in scoring works without the host.',
   );
 
   Future<HubStatus> probe() async {
@@ -27,13 +27,13 @@ class HubClient {
     if (json != null) {
       lastStatus = const HubStatus(
         publiclyReachable: true,
-        note: 'Optional host server is reachable for market data and AI picks.',
+        note: 'Optional host server is reachable. Trading still uses Binance prices.',
       );
     } else {
       lastStatus = const HubStatus(
         publiclyReachable: false,
         note:
-            'The host server is optional and is not publicly reachable without a sign-in. Beta Two is working on its own with public prices and built-in scoring.',
+            'The host server is optional and is not publicly reachable without a sign-in. Trading uses Binance prices and built-in scoring.',
       );
     }
     return lastStatus;

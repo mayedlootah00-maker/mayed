@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 
 DynamicLibrary? _kernel;
-int _mutexHandle = 0;
 
 /// Returns false when another Beta Two process already holds the named mutex.
 bool claimSingleInstance() {
@@ -21,11 +20,8 @@ bool claimSingleInstance() {
     if (getLastError() == 183) {
       return false;
     }
-    _mutexHandle = handle;
     return true;
   } finally {
     malloc.free(name);
   }
 }
-
-bool get singleInstanceHeld => _mutexHandle != 0;

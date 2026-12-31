@@ -14,10 +14,3 @@ String scrubSecrets(String input, {Iterable<String> knownSecrets = const []}) {
   text = text.replaceAll(RegExp(r'\b[A-Za-z0-9]{32,}\b'), '[removed]');
   return text;
 }
-
-bool looksLikeSecret(String input) {
-  final text = input.trim();
-  if (RegExp(r'^\d{4}$').hasMatch(text)) return true;
-  if (RegExp(r'[A-Za-z0-9]{32,}').hasMatch(text)) return true;
-  return false;
-}

@@ -36,8 +36,6 @@ const coins = <Coin>[
 Coin coinBySymbol(String symbol) =>
     coins.firstWhere((coin) => coin.symbol == symbol, orElse: () => coins.first);
 
-bool isAllowedCoin(String symbol) => coins.any((coin) => coin.symbol == symbol);
-
 class Candle {
   final DateTime time;
   final double close;

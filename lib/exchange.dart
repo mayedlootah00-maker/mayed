@@ -91,11 +91,6 @@ class ExchangeClient implements SpotExchange {
     }
   }
 
-  Future<double> usdtBalance({required String apiKey, required String secret}) async {
-    final all = await balances(apiKey: apiKey, secret: secret);
-    return all['USDT'] ?? 0;
-  }
-
   @override
   Future<Map<String, double>> balances({required String apiKey, required String secret}) async {
     final account = await _signedGet('/api/v3/account', apiKey, secret, {'omitZeroBalances': 'true'});

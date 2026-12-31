@@ -4,7 +4,7 @@ Beta Two is a portable Windows app for **automated real-money** crypto investing
 
 Spot only. No leverage, futures, margin, or shorts. The strategy is not guaranteed. Crypto can drop a lot. Start with a small amount.
 
-Orders go from the app directly to Binance. Keys are stored locally encrypted and never sent to the host server. The host server `https://family-trade-feed.apps.grok.bot` is optional and only for market data and AI picks. If it is private, the app uses public prices and built-in scoring.
+Orders go from the app directly to Binance. Keys are stored locally encrypted and never sent to the host server. Trading uses Binance prices. The host server `https://family-trade-feed.apps.grok.bot` is optional. If it is private, the app keeps using Binance prices and built-in scoring.
 
 ## 1. Install
 

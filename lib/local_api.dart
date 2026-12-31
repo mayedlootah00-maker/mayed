@@ -27,10 +27,6 @@ class LocalAssistantApi {
     _server!.listen((request) => _handle(controller, request));
   }
 
-  Future<void> stop() async {
-    await _server?.close(force: true);
-  }
-
   Future<void> _handle(AppController controller, HttpRequest request) async {
     final remote = request.connectionInfo?.remoteAddress;
     if (remote == null || !remote.isLoopback) {

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_store.dart';
 import 'charts.dart';
+import 'config.dart';
 import 'controller.dart';
 import 'guide.dart';
 import 'local_api.dart';
@@ -70,7 +71,7 @@ class WelcomeScreen extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 680),
           child: Card(
             color: const Color(0xFF172338),
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(28),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -139,6 +140,7 @@ class _SetupScreenState extends State<SetupScreen> {
           const Text('Use your own Binance spot keys. Withdrawals must be OFF. Keys stay on this computer.'),
           const SizedBox(height: 16),
           TextField(controller: keyCtrl, decoration: const InputDecoration(labelText: 'Binance API key')),
+          const SizedBox(height: 8),
           TextField(controller: secretCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Binance API secret')),
           const SizedBox(height: 8),
           FilledButton(
@@ -148,9 +150,11 @@ class _SetupScreenState extends State<SetupScreen> {
             },
             child: const Text('Save and test keys'),
           ),
+          const SizedBox(height: 8),
           Text(c.state.keysTested ? 'Spot key tested.' : 'No tested key yet.'),
           const SizedBox(height: 16),
           TextField(controller: pinCtrl, obscureText: true, decoration: const InputDecoration(labelText: '4-digit PIN')),
+          const SizedBox(height: 8),
           TextField(controller: pinAgainCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Repeat PIN')),
           OutlinedButton(
             onPressed: () async {
@@ -161,6 +165,7 @@ class _SetupScreenState extends State<SetupScreen> {
           ),
           const SizedBox(height: 16),
           TextField(controller: capCtrl, decoration: const InputDecoration(labelText: 'USDT cap the app may use')),
+          const SizedBox(height: 8),
           TextField(controller: capPinCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'PIN to save the cap')),
           OutlinedButton(
             onPressed: () async {
@@ -262,6 +267,8 @@ class _TopBar extends StatelessWidget {
       child: Row(
         children: [
           const Text('Beta Two', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(width: 8),
+          Text(appVersion, style: const TextStyle(color: Color(0xFFB7C0CE))),
           const SizedBox(width: 12),
           Chip(
             label: Text(controller.state.automationOn && !controller.state.paused ? 'AUTOPILOT ON' : 'REAL MONEY'),
@@ -323,16 +330,25 @@ class DashboardPage extends StatelessWidget {
           final ath = c.athPrices[holding.symbol] ?? 0;
           final gap = athDistancePct(price, ath);
           return ListTile(
+            contentPadding: EdgeInsets.zero,
             title: Text(coin.name),
-            subtitle: Text(ath <= 0 ? 'ATH unavailable' : 'ATH ${_usd(ath)} · ${gap.toStringAsFixed(1)}% below ATH'),
-            trailing: Text(_usd(holding.qty * price)),
+            subtitle: Text(ath <= 0
+                ? 'ATH unavailable'
+                : price <= 0
+                    ? 'ATH ${_usd(ath)}'
+                    : 'ATH ${_usd(ath)} · ${gap.toStringAsFixed(1)}% below ATH'),
+            trailing: Text(price <= 0 ? 'Price unavailable' : _usd(holding.qty * price)),
           );
         }),
         const SizedBox(height: 12),
         SizedBox(height: 160, child: LineChart(values: c.history.map((p) => p.valueUsd).toList())),
         const SizedBox(height: 16),
         const Text('Action log', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-        ...c.state.logs.take(12).map((item) => ListTile(title: Text(item.reason), subtitle: Text(item.kind))),
+        ...c.state.logs.take(12).map((item) => ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(item.reason),
+              subtitle: Text(_logLabel(item.kind)),
+            )),
       ],
     );
   }
@@ -359,7 +375,7 @@ class MarketsPage extends StatelessWidget {
                 return ListTile(
                   selected: item.symbol == c.selectedSymbol,
                   title: Text(item.name),
-                  trailing: Text(_usd(c.prices[item.symbol] ?? 0)),
+                  trailing: Text((c.prices[item.symbol] ?? 0) <= 0 ? '—' : _usd(c.prices[item.symbol]!)),
                   onTap: () => c.loadChart(item.symbol, c.chartRange),
                 );
               }).toList(),
@@ -370,8 +386,12 @@ class MarketsPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${coin.name}  ${_usd(price)}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-                Text(ath <= 0 ? 'ATH unavailable' : 'ATH ${_usd(ath)} · ${athDistancePct(price, ath).toStringAsFixed(1)}% below ATH'),
+                Text('${coin.name}  ${price <= 0 ? 'Price unavailable' : _usd(price)}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                Text(ath <= 0
+                    ? 'ATH unavailable'
+                    : price <= 0
+                        ? 'ATH ${_usd(ath)}'
+                        : 'ATH ${_usd(ath)} · ${athDistancePct(price, ath).toStringAsFixed(1)}% below ATH'),
                 Wrap(
                   spacing: 8,
                   children: ['1D', '1W', '1M', '1Y', 'All'].map((range) {
@@ -400,7 +420,7 @@ class AiPickPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final picks = controller.picks;
-    if (picks.isEmpty) return const Center(child: Text('AI Pick appears after public prices load.'));
+    if (picks.isEmpty) return const Center(child: Text('AI Pick appears after Binance prices load.'));
     final best = picks.first;
     return ListView(
       padding: const EdgeInsets.all(20),
@@ -478,7 +498,9 @@ class _SupportPageState extends State<SupportPage> {
       children: [
         const Text('Support', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
         const Text('Describe the problem. Keys, secrets, and the PIN are stripped before anything is sent.'),
+        const SizedBox(height: 12),
         TextField(controller: messageCtrl, maxLines: 4, decoration: const InputDecoration(labelText: 'What happened?')),
+        const SizedBox(height: 8),
         TextField(controller: contactCtrl, decoration: const InputDecoration(labelText: 'Optional reply contact')),
         CheckboxListTile(
           value: includeBalances,
@@ -572,7 +594,9 @@ class _SettingsPageState extends State<SettingsPage> {
       padding: const EdgeInsets.all(20),
       children: [
         const Text('Settings', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+        Text('Beta Two $appVersion'),
         Text('Saved locally at ${c.store.locationLabel}'),
+        const SizedBox(height: 8),
         SwitchListTile(
           value: c.state.sellAllAtAth,
           onChanged: c.setSellAllAtAth,
@@ -597,7 +621,9 @@ class _SettingsPageState extends State<SettingsPage> {
           title: const Text('Share holdings with outside AIs'),
           subtitle: const Text('Off by default. AI Room does not send holdings, free USDT, or the cap unless you turn this on.'),
         ),
+        const SizedBox(height: 12),
         TextField(controller: capCtrl, decoration: const InputDecoration(labelText: 'New USDT cap')),
+        const SizedBox(height: 8),
         TextField(controller: pinCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'PIN to change the cap')),
         OutlinedButton(
           onPressed: () async {
@@ -606,6 +632,7 @@ class _SettingsPageState extends State<SettingsPage> {
           },
           child: const Text('Change cap'),
         ),
+        const SizedBox(height: 12),
         TextField(controller: resumePinCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'PIN to resume autopilot')),
         OutlinedButton(
           onPressed: () async {
@@ -614,8 +641,11 @@ class _SettingsPageState extends State<SettingsPage> {
           },
           child: const Text('Resume autopilot'),
         ),
+        const SizedBox(height: 12),
         TextField(controller: oldPinCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Current PIN')),
+        const SizedBox(height: 8),
         TextField(controller: newPinCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'New 4-digit PIN')),
+        const SizedBox(height: 8),
         TextField(controller: newPinAgainCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Repeat new PIN')),
         OutlinedButton(
           onPressed: () async {
@@ -626,9 +656,13 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         const SizedBox(height: 16),
         const Text('Optional AI keys. Leave blank to use the built-in score only. Keys stay on this computer.'),
+        const SizedBox(height: 8),
         TextField(controller: grokCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Grok key')),
+        const SizedBox(height: 8),
         TextField(controller: claudeCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Claude key')),
+        const SizedBox(height: 8),
         TextField(controller: openaiCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'ChatGPT key')),
+        const SizedBox(height: 8),
         TextField(controller: geminiCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Gemini key')),
         OutlinedButton(
           onPressed: () async {
@@ -638,7 +672,10 @@ class _SettingsPageState extends State<SettingsPage> {
           child: const Text('Save AI keys'),
         ),
         const Text('If Ollama is installed on this computer, AI Room uses it automatically. No key is needed.'),
-        if (message != null) Text(message!, style: const TextStyle(color: Color(0xFFE0B15A))),
+        if (message != null) ...[
+          const SizedBox(height: 12),
+          Text(message!, style: const TextStyle(color: Color(0xFFE0B15A))),
+        ],
       ],
     );
   }
@@ -694,3 +731,30 @@ Future<void> _allow(BuildContext context, AppController c) async {
 }
 
 String _usd(double value) => '\$${value.toStringAsFixed(2)}';
+
+String _logLabel(String kind) {
+  switch (kind) {
+    case 'buy':
+      return 'Buy';
+    case 'sell':
+      return 'Sell';
+    case 'pause':
+      return 'Pause';
+    case 'resume':
+      return 'Resume';
+    case 'allow':
+      return 'Allow';
+    case 'cap':
+      return 'Cap';
+    case 'watch':
+      return 'Watch';
+    case 'checkin':
+      return 'Check-in';
+    case 'support':
+      return 'Support';
+    case 'skip':
+      return 'Skipped';
+    default:
+      return kind;
+  }
+}

@@ -33,9 +33,6 @@ class SupportClient {
     }
     final cleanMessage = scrubSecrets(message, knownSecrets: knownSecrets);
     if (cleanMessage.trim().isEmpty) return 'Write the problem first.';
-    if (looksLikeSecret(message) && cleanMessage.contains('[removed]')) {
-      // Still send the scrubbed text. Keys never leave the computer.
-    }
     final uri = Uri.parse(supportWebhookUrl);
     NetGuard.assertAllowed(uri);
     final body = <String, dynamic>{
