@@ -1,4 +1,5 @@
 import 'config.dart';
+import 'format.dart';
 import 'models.dart';
 
 class StrategyAction {
@@ -190,8 +191,8 @@ StrategyPlan planStrategy(StrategySnapshot snap) {
     final name = coinBySymbol(holding.symbol).name;
     final gap = athDistancePct(price, ath);
     final why = snap.sellAllAtAth
-        ? '$name reached its all-time high of \$${ath.toStringAsFixed(2)} (${gap.toStringAsFixed(1)}% from that peak), so Beta Two sold the position.'
-        : '$name reached its all-time high of \$${ath.toStringAsFixed(2)} (${gap.toStringAsFixed(1)}% from that peak), so Beta Two sold ${snap.partialSellPct.toStringAsFixed(0)}% and kept the rest.';
+        ? '$name reached its all-time high of ${formatUsd(ath)} (${gap.toStringAsFixed(1)}% from that peak), so Beta Two sold the position.'
+        : '$name reached its all-time high of ${formatUsd(ath)} (${gap.toStringAsFixed(1)}% from that peak), so Beta Two sold ${snap.partialSellPct.toStringAsFixed(0)}% and kept the rest.';
     actions.add(StrategyAction(kind: 'sell', symbol: holding.symbol, qty: qty, usd: usd, reason: why));
     final remainQty = holding.qty - qty;
     final remainCost = holding.qty > 0 ? holding.costUsd * (remainQty / holding.qty) : 0.0;

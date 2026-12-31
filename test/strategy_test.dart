@@ -58,6 +58,18 @@ void main() {
     expect(plan.actions.where((action) => action.kind == 'sell'), isNotEmpty);
   });
 
+  test('ATH sell message keeps small-coin decimals', () {
+    final plan = planStrategy(_snap(
+      holdings: [const Holding(symbol: 'SHIBUSDT', qty: 1000000, costUsd: 12)],
+      prices: {'SHIBUSDT': 0.00001234},
+      ath: {'SHIBUSDT': 0.00001234},
+    ));
+    final sells = plan.actions.where((action) => action.kind == 'sell').toList();
+    expect(sells, isNotEmpty);
+    expect(sells.first.reason, contains('\$0.00001234'));
+    expect(sells.first.reason.contains('\$0.00 '), isFalse);
+  });
+
   test('scrub removes keys and pins', () {
     final clean = scrubSecrets('pin 1234 and key ABCDEFGHIJKLMNOPQRSTUVWXYZ123456', knownSecrets: ['1234']);
     expect(clean.contains('1234'), isFalse);

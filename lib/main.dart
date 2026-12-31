@@ -595,6 +595,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _clearAiKey({String? grok, String? claude, String? openai, String? gemini}) async {
     await widget.controller.saveRoomKeys(grok: grok, claude: claude, openai: openai, gemini: gemini);
+    if (!mounted) return;
     if (grok != null) grokCtrl.clear();
     if (claude != null) claudeCtrl.clear();
     if (openai != null) openaiCtrl.clear();
@@ -688,7 +689,7 @@ class _SettingsPageState extends State<SettingsPage> {
           child: const Text('Change PIN'),
         ),
         const SizedBox(height: 16),
-        const Text('Optional AI keys. Leave blank to use the built-in score only. Keys stay on this computer.'),
+        const Text('Optional AI keys. A blank field keeps the saved key. Use Clear to remove it. Keys stay on this computer.'),
         const SizedBox(height: 8),
         _aiKeyRow(
           controller: grokCtrl,
