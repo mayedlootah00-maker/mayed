@@ -4,6 +4,7 @@ import 'app_store.dart';
 import 'charts.dart';
 import 'config.dart';
 import 'controller.dart';
+import 'format.dart';
 import 'guide.dart';
 import 'local_api.dart';
 import 'models.dart';
@@ -307,9 +308,9 @@ class DashboardPage extends StatelessWidget {
           spacing: 12,
           runSpacing: 12,
           children: [
-            _Stat(label: 'Portfolio', value: _usd(c.portfolioValue)),
-            _Stat(label: 'USDT free', value: _usd(c.state.usdtFree)),
-            _Stat(label: 'Cap', value: _usd(c.state.capUsd)),
+            _Stat(label: 'Portfolio', value: formatUsd(c.portfolioValue)),
+            _Stat(label: 'USDT free', value: formatUsd(c.state.usdtFree)),
+            _Stat(label: 'Cap', value: formatUsd(c.state.capUsd)),
           ],
         ),
         const SizedBox(height: 8),
@@ -335,9 +336,9 @@ class DashboardPage extends StatelessWidget {
             subtitle: Text(ath <= 0
                 ? 'ATH unavailable'
                 : price <= 0
-                    ? 'ATH ${_usd(ath)}'
-                    : 'ATH ${_usd(ath)} · ${gap.toStringAsFixed(1)}% below ATH'),
-            trailing: Text(price <= 0 ? 'Price unavailable' : _usd(holding.qty * price)),
+                    ? 'ATH ${formatUsd(ath)}'
+                    : 'ATH ${formatUsd(ath)} · ${gap.toStringAsFixed(1)}% below ATH'),
+            trailing: Text(price <= 0 ? 'Price unavailable' : formatUsd(holding.qty * price)),
           );
         }),
         const SizedBox(height: 12),
@@ -375,7 +376,7 @@ class MarketsPage extends StatelessWidget {
                 return ListTile(
                   selected: item.symbol == c.selectedSymbol,
                   title: Text(item.name),
-                  trailing: Text((c.prices[item.symbol] ?? 0) <= 0 ? '—' : _usd(c.prices[item.symbol]!)),
+                  trailing: Text((c.prices[item.symbol] ?? 0) <= 0 ? '—' : formatUsd(c.prices[item.symbol]!)),
                   onTap: () => c.loadChart(item.symbol, c.chartRange),
                 );
               }).toList(),
@@ -386,12 +387,12 @@ class MarketsPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${coin.name}  ${price <= 0 ? 'Price unavailable' : _usd(price)}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                Text('${coin.name}  ${price <= 0 ? 'Price unavailable' : formatUsd(price)}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
                 Text(ath <= 0
                     ? 'ATH unavailable'
                     : price <= 0
-                        ? 'ATH ${_usd(ath)}'
-                        : 'ATH ${_usd(ath)} · ${athDistancePct(price, ath).toStringAsFixed(1)}% below ATH'),
+                        ? 'ATH ${formatUsd(ath)}'
+                        : 'ATH ${formatUsd(ath)} · ${athDistancePct(price, ath).toStringAsFixed(1)}% below ATH'),
                 Wrap(
                   spacing: 8,
                   children: ['1D', '1W', '1M', '1Y', 'All'].map((range) {
@@ -587,6 +588,38 @@ class _SettingsPageState extends State<SettingsPage> {
     super.dispose();
   }
 
+  String? _typedKey(String text) {
+    final value = text.trim();
+    return value.isEmpty ? null : value;
+  }
+
+  Future<void> _clearAiKey({String? grok, String? claude, String? openai, String? gemini}) async {
+    await widget.controller.saveRoomKeys(grok: grok, claude: claude, openai: openai, gemini: gemini);
+    if (grok != null) grokCtrl.clear();
+    if (claude != null) claudeCtrl.clear();
+    if (openai != null) openaiCtrl.clear();
+    if (gemini != null) geminiCtrl.clear();
+    setState(() => message = 'AI key cleared.');
+  }
+
+  Widget _aiKeyRow({
+    required TextEditingController controller,
+    required String label,
+    required String clearKey,
+    required Future<void> Function() onClear,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: TextField(controller: controller, obscureText: true, decoration: InputDecoration(labelText: label)),
+        ),
+        const SizedBox(width: 8),
+        TextButton(key: Key(clearKey), onPressed: onClear, child: const Text('Clear')),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -657,16 +690,41 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 16),
         const Text('Optional AI keys. Leave blank to use the built-in score only. Keys stay on this computer.'),
         const SizedBox(height: 8),
-        TextField(controller: grokCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Grok key')),
+        _aiKeyRow(
+          controller: grokCtrl,
+          label: 'Grok key',
+          clearKey: 'clear-grok-key',
+          onClear: () => _clearAiKey(grok: ''),
+        ),
         const SizedBox(height: 8),
-        TextField(controller: claudeCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Claude key')),
+        _aiKeyRow(
+          controller: claudeCtrl,
+          label: 'Claude key',
+          clearKey: 'clear-claude-key',
+          onClear: () => _clearAiKey(claude: ''),
+        ),
         const SizedBox(height: 8),
-        TextField(controller: openaiCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'ChatGPT key')),
+        _aiKeyRow(
+          controller: openaiCtrl,
+          label: 'ChatGPT key',
+          clearKey: 'clear-openai-key',
+          onClear: () => _clearAiKey(openai: ''),
+        ),
         const SizedBox(height: 8),
-        TextField(controller: geminiCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Gemini key')),
+        _aiKeyRow(
+          controller: geminiCtrl,
+          label: 'Gemini key',
+          clearKey: 'clear-gemini-key',
+          onClear: () => _clearAiKey(gemini: ''),
+        ),
         OutlinedButton(
           onPressed: () async {
-            await c.saveRoomKeys(grok: grokCtrl.text, claude: claudeCtrl.text, openai: openaiCtrl.text, gemini: geminiCtrl.text);
+            await c.saveRoomKeys(
+              grok: _typedKey(grokCtrl.text),
+              claude: _typedKey(claudeCtrl.text),
+              openai: _typedKey(openaiCtrl.text),
+              gemini: _typedKey(geminiCtrl.text),
+            );
             setState(() => message = 'AI keys saved on this computer.');
           },
           child: const Text('Save AI keys'),
@@ -729,8 +787,6 @@ Future<void> _allow(BuildContext context, AppController c) async {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error ?? c.watchStatus)));
 }
-
-String _usd(double value) => '\$${value.toStringAsFixed(2)}';
 
 String _logLabel(String kind) {
   switch (kind) {
